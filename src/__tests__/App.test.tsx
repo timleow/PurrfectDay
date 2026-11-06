@@ -21,7 +21,7 @@ vi.mock("../data/familyService", () => ({
   listCats: vi.fn(),
   listFamilyMembers: vi.fn(),
   listTargets: vi.fn(),
-  recordCareEvent: vi.fn(),
+  recordCareEvents: vi.fn(),
   saveTarget: vi.fn(),
   uploadCatPhoto: vi.fn(),
   updateCat: vi.fn(),
@@ -363,7 +363,7 @@ describe("care tracking corrections", () => {
     await user.click(screen.getByRole("button", { name: "Cats" }));
     await user.click(screen.getByRole("button", { name: "Show analytics for Mochi" }));
 
-    expect(await screen.findByText("Mochi · Activity each day this week")).not.toBeNull();
+    expect(await screen.findByText("Mochi · Activity by day")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Show analytics for Mochi" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Per week" }).getAttribute("aria-pressed")).toBe("true");
   });

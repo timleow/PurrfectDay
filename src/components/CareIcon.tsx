@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 export type IconName =
   | "bowl"
@@ -34,7 +34,7 @@ export type IconName =
   | "undo"
   | "yarn";
 
-export default function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
     bowl: (
@@ -154,3 +154,5 @@ export default function Icon({ name, size = 20 }: { name: IconName; size?: numbe
     </svg>
   );
 }
+
+export default memo(Icon);

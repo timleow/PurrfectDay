@@ -214,3 +214,13 @@ export async function recordCareEvent(event: Omit<CareEvent, "actor_user_id">) {
   if (error) throw error;
   return data as CareEvent;
 }
+
+export async function recordCareEvents(events: Array<Omit<CareEvent, "actor_user_id">>) {
+  if (!events.length) return [];
+  const { data, error } = await getClient()
+    .from("care_events")
+    .insert(events)
+    .select("id,family_id,cat_id,actor_user_id,metric,amount_delta,unit,detail,occurred_at,reverses_event_id,action_name_snapshot,action_icon_snapshot,action_unit_snapshot");
+  if (error) throw error;
+  return (data ?? []) as CareEvent[];
+}

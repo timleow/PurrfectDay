@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKSPACE_CACHE_TTL, writeWorkspaceCache } from "../data/workspaceCache";
+import { CARE_EVENT_BUFFER_MS } from "../data/careEventBuffer";
 import App from "../App";
 
 const cloudMocks = vi.hoisted(() => ({
@@ -14,7 +15,7 @@ const cloudMocks = vi.hoisted(() => ({
   listFamilyMembers: vi.fn(),
   listTargets: vi.fn(),
   listCareEvents: vi.fn(),
-  recordCareEvent: vi.fn(),
+  recordCareEvents: vi.fn(),
 }));
 
 vi.mock("../data/supabase", () => ({
@@ -47,7 +48,7 @@ vi.mock("../data/familyService", () => ({
   listCats: cloudMocks.listCats,
   listFamilyMembers: cloudMocks.listFamilyMembers,
   listTargets: cloudMocks.listTargets,
-  recordCareEvent: cloudMocks.recordCareEvent,
+  recordCareEvents: cloudMocks.recordCareEvents,
   saveTarget: vi.fn(),
   updateCat: vi.fn(),
   uploadCatPhoto: vi.fn(),
@@ -55,7 +56,7 @@ vi.mock("../data/familyService", () => ({
 
 vi.mock("../components/FamilyPortal", () => ({ default: () => null }));
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -69,10 +70,10 @@ beforeEach(() => {
   cloudMocks.listFamilyMembers.mockResolvedValue([{ id: "member-1", family_id: "family-1", user_id: "person-1", email: "member@example.com", display_name: "Member", added_at: "2026-01-01T00:00:00.000Z" }]);
   cloudMocks.listTargets.mockResolvedValue([]);
   cloudMocks.listCareEvents.mockImplementation(async () => cloudMocks.returnStaleEvents ? [] : [...cloudMocks.persistedEvents]);
-  cloudMocks.recordCareEvent.mockImplementation(async (event: Record<string, unknown>) => {
-    const savedEvent = { ...event, id: event.id ?? `event-${cloudMocks.persistedEvents.length + 1}`, actor_user_id: "person-1" };
-    cloudMocks.persistedEvents.push(savedEvent);
-    return savedEvent;
+  cloudMocks.recordCareEvents.mockImplementation(async (events: Array<Record<string, unknown>>) => {
+    const savedEvents = events.map((event) => ({ ...event, id: event.id ?? `event-${cloudMocks.persistedEvents.length + 1}`, actor_user_id: "person-1" }));
+    cloudMocks.persistedEvents.push(...savedEvents);
+    return savedEvents;
   });
 });
 
@@ -193,42 +194,65 @@ describe("rapid shared-care updates", () => {
   });
 
   it("keeps quick taps visible when a stale server snapshot arrives", async () => {
-    const user = userEvent.setup();
     const { container } = render(<App />);
     const tapButton = await screen.findByRole("button", { name: "Tap to add one" });
-
+    const user = userEvent.setup();
     await user.click(tapButton);
     await user.click(tapButton);
-    await waitFor(() => expect(cloudMocks.recordCareEvent).toHaveBeenCalledTimes(2));
     expect(container.querySelector(".big-tap-card .big-count")?.textContent).toContain("2");
+    expect(cloudMocks.recordCareEvents).not.toHaveBeenCalled();
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + CARE_EVENT_BUFFER_MS);
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    vi.restoreAllMocks();
+    expect(cloudMocks.recordCareEvents).toHaveBeenCalledTimes(1);
+    expect(cloudMocks.recordCareEvents.mock.calls[0][0]).toHaveLength(2);
+    expect(cloudMocks.recordCareEvents.mock.calls[0][0].map((event: Record<string, unknown>) => event.detail)).toEqual(["Added 1 treat", "Added 1 treat"]);
 
     cloudMocks.returnStaleEvents = true;
-    await waitFor(() => expect(cloudMocks.channelCallback).not.toBeNull());
+    expect(cloudMocks.channelCallback).not.toBeNull();
     act(() => cloudMocks.channelCallback?.());
     await waitFor(() => expect(cloudMocks.listCareEvents).toHaveBeenCalledTimes(2), { timeout: 1500 });
-    await new Promise((resolve) => window.setTimeout(resolve, 450));
+    expect(cloudMocks.listCareEvents).toHaveBeenCalledTimes(2);
     expect(container.querySelector(".big-tap-card .big-count")?.textContent).toContain("2");
     expect(screen.getByRole("button", { name: /Who fed\?/ }).querySelector("span")?.textContent).toBe("2");
 
     cloudMocks.returnStaleEvents = false;
     act(() => cloudMocks.channelCallback?.());
     await waitFor(() => expect(cloudMocks.listCareEvents).toHaveBeenCalledTimes(3), { timeout: 1500 });
-    await new Promise((resolve) => window.setTimeout(resolve, 450));
+    expect(cloudMocks.listCareEvents).toHaveBeenCalledTimes(3);
     expect(container.querySelector(".big-tap-card .big-count")?.textContent).toContain("2");
     expect(screen.getByRole("button", { name: /Who fed\?/ }).querySelector("span")?.textContent).toBe("2");
   });
 
   it("persists an undo as a reversal of the exact care event it undoes", async () => {
-    const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Tap to add one" }));
-    await waitFor(() => expect(cloudMocks.recordCareEvent).toHaveBeenCalledTimes(1));
-    const originalEvent = cloudMocks.recordCareEvent.mock.calls[0][0] as Record<string, unknown>;
+    const tap = await screen.findByRole("button", { name: "Tap to add one" });
+    const user = userEvent.setup();
+    await user.click(tap);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + CARE_EVENT_BUFFER_MS);
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    vi.restoreAllMocks();
+    const savedOriginalEvent = cloudMocks.recordCareEvents.mock.calls[0][0][0] as Record<string, unknown>;
 
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /Undo recent care action/ })).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: /Undo recent care action/ })).toHaveLength(2);
     await user.click(screen.getAllByRole("button", { name: /Undo recent care action/ })[0]);
-    await waitFor(() => expect(cloudMocks.recordCareEvent).toHaveBeenCalledTimes(2));
-    const undoEvent = cloudMocks.recordCareEvent.mock.calls[1][0] as Record<string, unknown>;
-    expect(undoEvent.reverses_event_id).toBe(originalEvent.id);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + CARE_EVENT_BUFFER_MS);
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    vi.restoreAllMocks();
+    expect(cloudMocks.recordCareEvents).toHaveBeenCalledTimes(2);
+    const undoEvent = cloudMocks.recordCareEvents.mock.calls[1][0][0] as Record<string, unknown>;
+    expect(undoEvent.reverses_event_id).toBe(savedOriginalEvent.id);
+  });
+
+  it("removes an undone action from the local buffer instead of sending either event", async () => {
+    render(<App />);
+    const tap = await screen.findByRole("button", { name: "Tap to add one" });
+    const user = userEvent.setup();
+    await user.click(tap);
+    await user.click(screen.getAllByRole("button", { name: /Undo recent care action/ })[0]);
+    expect(screen.getByRole("button", { name: "Tap to add one" })).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    expect(cloudMocks.recordCareEvents).not.toHaveBeenCalled();
   });
 });

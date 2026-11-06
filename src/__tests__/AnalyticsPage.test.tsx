@@ -55,15 +55,18 @@ describe("Analytics page", () => {
     expect(first.querySelector("img")?.getAttribute("src")).toBe("https://example.com/alex.jpg");
     expect(screen.getByRole("button", { name: /Show contributions for Sam, rank 2, 33%/ })).not.toBeNull();
     expect(screen.getByRole("button", { name: /Show contributions for Mina, rank 3, 17%/ })).not.toBeNull();
+    const periodStamps = [...document.querySelectorAll(".analytics-table-period")];
+    expect(periodStamps.length).toBe(5);
+    expect(periodStamps.every((stamp) => stamp.textContent?.startsWith("This week ·"))).toBe(true);
 
     await user.click(first);
-    expect(screen.getByText("Care breakdown for Alex")).not.toBeNull();
+    expect(screen.getByText("Care breakdown for Alex in this period")).not.toBeNull();
     const contributionTable = document.querySelector(".analytics-contribution-list") as HTMLElement;
     expect(within(contributionTable).getByText("Dental treats")).not.toBeNull();
     expect(within(contributionTable).getByText("Kibble")).not.toBeNull();
     expect(within(contributionTable).queryByText("Playtime")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Show everyone" }));
-    expect(screen.getByText("Share of logged care check-ins")).not.toBeNull();
+    expect(screen.getByText("Share of care check-ins in this period")).not.toBeNull();
   });
 
   it("can compare all cats and switch the reporting range", async () => {

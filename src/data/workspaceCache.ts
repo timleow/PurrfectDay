@@ -44,6 +44,16 @@ export function writeWorkspaceCache(userId: string, workspace: Omit<CachedWorksp
   }
 }
 
+export function appendWorkspaceEvents(userId: string, events: CareEvent[]) {
+  const cached = readWorkspaceCache(userId);
+  if (!cached || !events.length) return;
+  const incomingIds = new Set(events.map((event) => event.id));
+  const mergedEvents = [...events, ...cached.events.filter((event) => !incomingIds.has(event.id))]
+    .sort((left, right) => right.occurred_at.localeCompare(left.occurred_at))
+    .slice(0, 500);
+  writeWorkspaceCache(userId, { ...cached, events: mergedEvents });
+}
+
 export function clearWorkspaceCache(userId: string) {
   try { localStorage.removeItem(cacheKey(userId)); } catch { /* optional cache */ }
 }

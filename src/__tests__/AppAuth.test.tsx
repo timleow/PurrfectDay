@@ -23,7 +23,7 @@ vi.mock("../data/familyService", () => ({
   listCats: vi.fn(),
   listFamilyMembers: vi.fn(),
   listTargets: vi.fn(),
-  recordCareEvent: vi.fn(),
+  recordCareEvents: vi.fn(),
   saveTarget: vi.fn(),
   updateCat: vi.fn(),
   uploadCatPhoto: vi.fn(),

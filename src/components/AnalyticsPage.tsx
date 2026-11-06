@@ -359,6 +359,12 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
     : range === "week"
       ? `${dateFormat(rangeStartKey, { month: "short", day: "numeric" })} – ${dateFormat(weekEndKey, { month: "short", day: "numeric", year: "numeric" })}`
       : dateFormat(rangeStartKey, { month: "long", year: "numeric" });
+  const periodContextLabel = range === "day"
+    ? rangeStartKey === todayKey ? `Today · ${periodLabel}` : periodLabel
+    : range === "week"
+      ? rangeStartKey === currentPeriodStartKey ? `This week · ${periodLabel}` : periodLabel
+      : rangeStartKey === currentPeriodStartKey ? `This month · ${periodLabel}` : periodLabel;
+  const periodStamp = <div className="analytics-table-period"><CareIcon name="calendar" size={13} /><span>{periodContextLabel}</span></div>;
   const periodName = range === "day" ? "day" : range === "week" ? "week" : "month";
   const selectedLabel = catFilter === "all" ? "All cats" : cats.find((cat) => String(cat.id) === catFilter)?.name ?? "Cat";
 
@@ -429,13 +435,11 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
     </div>}
 
     {!scopedCats.length ? <section className="analytics-empty"><CareIcon name="paw" size={28} />{cats.length === 0 && !familyName ? <><h2>Your cats start with family</h2><p>Create a family or ask someone to add your Google account. Then add your cats and share their care with everyone.</p><div className="analytics-family-actions"><button className="family-primary-button cats-add-button" onClick={onManageFamily} type="button">Create a family</button><button className="analytics-family-invite" onClick={onManageFamily} type="button">I was invited to a family</button></div></> : <><h2>{cats.length ? "No care in this period yet" : "Add a cat to get started"}</h2><p>{cats.length ? "Care summaries and family contributions will appear here as you log activities." : "Add your family’s first cat to start tracking their care."}</p>{cats.length === 0 && <button className="family-primary-button cats-add-button" onClick={onAddCat} type="button"><CareIcon name="cat" size={21} /> Add a cat</button>}</>}</section> : <>
-      <section className="analytics-overview" aria-label="Care summary">
-        <article className="analytics-score-card"><div className="analytics-score-ring" style={{ "--score": `${careRate * 3.6}deg` } as React.CSSProperties}><span><strong>{careRate}%</strong><small>care score</small></span></div><div><strong>{careRate >= 80 ? "Pawsome work!" : careRate >= 50 ? "A good start!" : "Room to grow"}</strong><small>{totalChecks} of {targetCount} care targets completed for the selected {periodName}</small></div></article>
-      </section>
 
       <div className={`analytics-insights${range === "month" ? " is-monthly" : ""}`}>
       <section className="analytics-card analytics-food-targets">
-        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="bowl" size={19} /></span><div><h2>Food targets</h2><p>Portions and goals for the selected {periodName}</p></div></div></div>
+        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="bowl" size={19} /></span><div><h2>Food targets</h2><p>Portions and goals for this period</p></div></div></div>
+        {periodStamp}
         <div className="analytics-target-list">{foodSummary.map((metric) => {
           const width = Math.min(100, (metric.value / Math.max(1, metric.goal)) * 100);
           return <div className="analytics-target-row" key={metric.key}><span className={`analytics-target-icon ${metric.color}`}><CareIcon name={metric.icon} size={18} /></span><div className="analytics-target-info"><div><strong>{metric.label}</strong><span>{formatAmount(metric.value)} / {formatAmount(metric.goal)} {metric.unit}</span></div><div className="analytics-target-track"><i className={metric.status} style={{ width: `${width}%` }} /></div></div><span className={`analytics-status ${metric.status}`}>{metric.status === "met" ? "Met" : metric.status === "overshot" ? "Over" : "Not met"}</span></div>;
@@ -444,7 +448,8 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
       </section>
 
       {selectedCareCat && <section className="analytics-card analytics-care-timeline">
-        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="chart" size={19} /></span><div><h2>Care over time</h2><p>{selectedCareCat.name} · {range === "day" ? "Activity by hour" : `Activity each day this ${periodName}`}</p></div></div></div>
+        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="chart" size={19} /></span><div><h2>Care over time</h2><p>{selectedCareCat.name} · {range === "day" ? "Activity by hour" : "Activity by day"}</p></div></div></div>
+        {periodStamp}
         <div className="analytics-care-item-control">
           <button aria-expanded={showCareMetricPicker} aria-haspopup="listbox" className="analytics-care-item-trigger" onClick={() => setShowCareMetricPicker((open) => !open)} type="button">
             <span className={`analytics-care-item-trigger-icon ${selectedCareAction?.color ?? ""}`}><CareIcon name={(selectedCareAction?.icon as IconName | undefined) ?? activityIcons[careMetric as TrackableKey] ?? "paw"} size={17} /></span>
@@ -462,7 +467,8 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
       </section>}
 
       <section className="analytics-card analytics-contributions">
-        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-lilac"><CareIcon name="family" size={19} /></span><div><h2>Family contributions</h2><p>{selectedContributor ? `Care breakdown for ${selectedContributor.name}` : "Share of logged care check-ins"}</p></div></div>{selectedContributor && <button className="analytics-contribution-clear" onClick={() => setSelectedContributorKey(null)} type="button">Show everyone</button>}</div>
+        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-lilac"><CareIcon name="family" size={19} /></span><div><h2>Family contributions</h2><p>{selectedContributor ? `Care breakdown for ${selectedContributor.name} in this period` : "Share of care check-ins in this period"}</p></div></div>{selectedContributor && <button className="analytics-contribution-clear" onClick={() => setSelectedContributorKey(null)} type="button">Show everyone</button>}</div>
+        {periodStamp}
         {podiumMembers.length > 0 && <div aria-label="Top care contributors" className="analytics-podium">
           {podiumMembers.map((member, index) => {
             const rank = index + 1;
@@ -483,7 +489,8 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
       </section>
 
       <section className="analytics-card analytics-trend">
-        <div className="analytics-card-heading"><div><span className="analytics-card-icon"><CareIcon name="chart" size={19} /></span><div><h2>Care rhythm</h2><p>Average daily targets completed per cat</p></div></div><small>out of 7</small></div>
+        <div className="analytics-card-heading"><div><span className="analytics-card-icon"><CareIcon name="chart" size={19} /></span><div><h2>Care rhythm</h2><p>Average daily targets completed per cat in this period</p></div></div><small>out of 7</small></div>
+        {periodStamp}
         <div className={`analytics-chart ${range === "month" ? "is-month" : ""}`}>
           {dailyScores.map((day) => <div className="analytics-chart-day" key={day.key} title={`${day.key}: ${formatAmount(day.score)} of 7`}><div className="analytics-bar-track"><i className={day.score >= 7 ? "is-perfect" : ""} style={{ height: `${Math.max(day.hasData ? 7 : 2, (day.score / 7) * 100)}%` }} />{day.score >= 7 && <span><CareIcon name="sparkle" size={10} /></span>}</div><small>{range === "month" ? Number(day.key.slice(-2)) : new Intl.DateTimeFormat(undefined, { weekday: "narrow", timeZone: "UTC" }).format(day.date)}</small></div>)}
         </div>
@@ -491,7 +498,8 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
       </section>
 
       <section aria-label="Care that may need attention" className="analytics-card analytics-alerts">
-        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="heart" size={19} /></span><div><h2>Needs a little attention</h2><p>{periodComplete ? "Based on care logged for this period" : `Compared with goals through ${expectedThroughDate}`}</p></div></div></div>
+        <div className="analytics-card-heading"><div><span className="analytics-card-icon is-peach"><CareIcon name="heart" size={19} /></span><div><h2>Needs a little attention</h2><p>{periodComplete ? "Based on care logged in this period" : `Compared with expected care through ${expectedThroughDate}`}</p></div></div></div>
+        {periodStamp}
         {careAlerts.length ? <ul className="analytics-alert-list">{careAlerts.map((alert) => <li className={`analytics-alert ${alert.severity}`} key={alert.key}><span><CareIcon name={alert.icon} size={17} /></span><div><strong>{alert.title}</strong><small>{alert.detail}</small></div></li>)}</ul> : <p className="analytics-empty-copy">Nothing to flag from the care logs in this period.</p>}
       </section>
       </div>

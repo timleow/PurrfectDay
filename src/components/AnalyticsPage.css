@@ -98,6 +98,8 @@
 .analytics-card-heading h2 { margin: 0; color: #354239; font: 600 17px "Fredoka", sans-serif; }
 .analytics-card-heading p { margin: 3px 0 0; color: #979084; font-size: 11px; }
 .analytics-card-heading > small { color: #9a958b; font-size: 10px; white-space: nowrap; }
+.analytics-table-period { display: flex; align-items: center; gap: 5px; margin: 12px 0 2px; color: #738274; font-size: 10px; font-weight: 750; }
+.analytics-table-period .icon { flex: 0 0 auto; color: #819987; }
 .analytics-card-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 11px; color: #55795f; background: #eaf2eb; }
 .analytics-card-icon.is-peach { color: #ad7950; background: #f7eee2; }
 .analytics-card-icon.is-lilac { color: #7864a4; background: #f0ecf8; }
@@ -212,6 +214,8 @@
 :root[data-theme="dark"] .analytics-range button.active { color: #d6e8d8; background: #35483b; }
 :root[data-theme="dark"] .analytics-score-card, :root[data-theme="dark"] .analytics-stat, :root[data-theme="dark"] .analytics-card, :root[data-theme="dark"] .analytics-empty { border-color: #3c4840; background: #29332d; }
 :root[data-theme="dark"] .analytics-card-heading h2, :root[data-theme="dark"] .analytics-target-info strong, :root[data-theme="dark"] .analytics-contribution-row > strong, :root[data-theme="dark"] .analytics-stat strong { color: #e4e8e2; }
+:root[data-theme="dark"] .analytics-table-period { color: #bdcfbf; }
+:root[data-theme="dark"] .analytics-table-period .icon { color: #a4c0a9; }
 :root[data-theme="dark"] .analytics-score-card > div:last-child strong, :root[data-theme="dark"] .analytics-score-ring strong { color: #b8d7be; }
 :root[data-theme="dark"] .analytics-bar-track, :root[data-theme="dark"] .analytics-target-track { background: #39433c; }
 :root[data-theme="dark"] .analytics-contribution-row { border-color: #3b453e; }

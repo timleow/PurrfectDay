@@ -49,6 +49,30 @@ a:focus-visible {
   background: var(--page-background);
 }
 
+.page-chunk-loading {
+  display: flex;
+  min-height: calc(100dvh - 84px);
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: #898278;
+  background: var(--page-background);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.page-chunk-loading > span {
+  width: 20px;
+  height: 20px;
+  border: 2px solid #e8e1d8;
+  border-top-color: #6f927f;
+  border-radius: 50%;
+  animation: page-chunk-spin .8s linear infinite;
+}
+
+@keyframes page-chunk-spin { to { transform: rotate(360deg); } }
+
 .app-shell {
   display: grid;
   grid-template-columns: 244px 1fr;
