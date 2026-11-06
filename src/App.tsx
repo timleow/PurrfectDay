@@ -1,4 +1,4 @@
-import { lazy, memo, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from "react";
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Session } from "@supabase/supabase-js";
 import CareIcon, { type IconName } from "./components/CareIcon";
@@ -87,12 +87,10 @@ type BufferedCareEvent = {
 };
 
 type UndoAction = { id: string; eventId: string; catId: number | string; metric: string; amountDelta: number; actorUserId?: string; timestamp: number };
-type OptimisticCareLogAction = { type: "append"; entry: CareLog };
-
-function optimisticCareLogReducer(logs: CareLog[], action: OptimisticCareLogAction): CareLog[] {
-  return [action.entry, ...logs.filter((entry) => entry.id !== action.entry.id)]
-    .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
-    .slice(0, 500);
+function mergePendingCareLogs(savedLogs: CareLog[], pendingLogs: CareLog[]) {
+  if (!pendingLogs.length) return savedLogs;
+  const pendingIds = new Set(pendingLogs.map((entry) => entry.id));
+  return [...pendingLogs, ...savedLogs.filter((entry) => !pendingIds.has(entry.id))].slice(0, 500);
 }
 
 type PickerOption = { value: string; label: string; icon: IconName };
@@ -608,7 +606,7 @@ function withWorkspaceTimeout<T>(request: Promise<T>): Promise<T> {
   ]).finally(() => { if (timeout !== undefined) window.clearTimeout(timeout); });
 }
 
-function CareLogPanel({
+const CareLogPanel = memo(function CareLogPanel({
   cat,
   logs,
   memberName,
@@ -721,7 +719,7 @@ function CareLogPanel({
       </div>
     </section>
   );
-}
+});
 
 function Stepper({
   value,
@@ -885,8 +883,8 @@ export default function App() {
     const saved = localStorage.getItem("purrfect-care-logs");
     return saved ? JSON.parse(saved) : [];
   });
-  const [optimisticCareLogs, addOptimisticCareLog] = useOptimistic(careLogs, optimisticCareLogReducer);
-  const pendingCareLogSettlements = useRef(new Map<string, () => void>());
+  const [pendingCareLogs, setPendingCareLogs] = useState<CareLog[]>([]);
+  const optimisticCareLogs = useMemo(() => mergePendingCareLogs(careLogs, pendingCareLogs), [careLogs, pendingCareLogs]);
   const [cloudSession, setCloudSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
   const [authBusy, setAuthBusy] = useState(false);
@@ -931,6 +929,7 @@ export default function App() {
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   const [cloudWorkspaceLoading, setCloudWorkspaceLoading] = useState(isSupabaseConfigured);
   const [careLogExpanded, setCareLogExpanded] = useState(false);
+  const toggleCareLog = useCallback(() => setCareLogExpanded((open) => !open), []);
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showTrackPicker, setShowTrackPicker] = useState(false);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
@@ -1144,14 +1143,20 @@ export default function App() {
   }, [cloudSession?.user.id]);
 
   useEffect(() => {
-    if (!undoActions.length) return;
-    const timer = window.setInterval(() => {
+    const now = Date.now();
+    const nextUndoExpiry = undoActions.length
+      ? Math.min(...undoActions.map((entry) => entry.timestamp + 15001))
+      : Number.POSITIVE_INFINITY;
+    const nextRevealChange = undoRevealUntil > now ? undoRevealUntil + 1 : Number.POSITIVE_INFINITY;
+    const nextUpdate = Math.min(nextUndoExpiry, nextRevealChange);
+    if (!Number.isFinite(nextUpdate)) return;
+    const timer = window.setTimeout(() => {
       const now = Date.now();
       setUndoNow(now);
       setUndoActions((current) => current.filter((entry) => now - entry.timestamp <= 15000));
-    }, 300);
-    return () => window.clearInterval(timer);
-  }, [undoActions.length]);
+    }, Math.max(0, nextUpdate - now));
+    return () => window.clearTimeout(timer);
+  }, [undoActions, undoRevealUntil]);
 
   const themeToggle = (
     <button
@@ -1170,7 +1175,7 @@ export default function App() {
   const currentMemberName = cloudFamily && cloudSession
     ? cloudMembers.find((member) => member.user_id === cloudSession.user.id)?.display_name || cloudSession.user.email?.split("@")[0] || "Family member"
     : memberName.trim() || "Family member";
-  const notificationEntries = batchCareLogs(removeUndoneCareLogs(optimisticCareLogs)
+  const notificationEntries = useMemo(() => batchCareLogs(removeUndoneCareLogs(careLogs)
     .filter((entry) => {
       const delta = getCareLogDelta(entry);
       const isOwnAction = entry.actorUserId
@@ -1178,7 +1183,7 @@ export default function App() {
         : Boolean(currentMemberName && entry.who === currentMemberName);
       return !isOwnAction && (delta === undefined || delta > 0);
     }))
-    .slice(0, 30);
+    .slice(0, 30), [careLogs, cloudSession?.user.id, currentMemberName]);
   const unreadNotificationCount = notificationEntries.filter((entry) => new Date(entry.latestTimestamp ?? entry.timestamp).getTime() > notificationsSeenAt).length;
   const notificationTimezone = cloudFamily?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const todayNotificationKey = dateKeyInZone(new Date(), notificationTimezone);
@@ -1372,9 +1377,8 @@ export default function App() {
   useEffect(() => {
     if (!isSupabaseConfigured || !cloudSession?.user.id) {
       pendingCareActions.current.clear();
-      pendingCareLogSettlements.current.forEach((settle) => settle());
-      pendingCareLogSettlements.current.clear();
-      pendingCareEventBuffer.current.drainAll();
+      const abandonedEventIds = new Set(pendingCareEventBuffer.current.drainAll().map((entry) => entry.id));
+      if (abandonedEventIds.size) setPendingCareLogs((current) => current.filter((entry) => !abandonedEventIds.has(entry.id)));
       pendingCareEventBuffer.current.clearScheduledFlush();
       cachedUserId.current = null;
       setCloudFamily(null);
@@ -1609,7 +1613,6 @@ export default function App() {
       const orderedEvents = buffered.map(({ event }) => savedById.get(event.id)!);
       const savedLogs = buffered.map(({ log }, index) => ({ ...log, id: orderedEvents[index].id, timestamp: orderedEvents[index].occurred_at, actorUserId: orderedEvents[index].actor_user_id }));
       setCloudEvents((current) => [...orderedEvents, ...current].sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 500));
-      setCareLogs((current) => [...savedLogs, ...current].sort((left, right) => right.timestamp.localeCompare(left.timestamp)).slice(0, 500));
       const userId = cloudSession?.user.id;
       if (userId) {
         const persistCache = () => appendWorkspaceEvents(userId, orderedEvents);
@@ -1617,9 +1620,16 @@ export default function App() {
         if (idleWindow.requestIdleCallback) idleWindow.requestIdleCallback(persistCache, { timeout: 1500 });
         else window.setTimeout(persistCache, 0);
       }
-      buffered.forEach(({ id }) => settleOptimisticCareLog(id));
+      const savedIds = new Set(savedLogs.map((entry) => entry.id));
+      setCareLogs((current) => {
+        const byId = new Map(current.map((entry) => [entry.id, entry]));
+        savedLogs.forEach((entry) => byId.set(entry.id, entry));
+        return [...byId.values()].sort((left, right) => right.timestamp.localeCompare(left.timestamp)).slice(0, 500);
+      });
+      setPendingCareLogs((current) => current.filter((entry) => !savedIds.has(entry.id)));
     } catch (cause) {
       const failedIds = new Set(buffered.map(({ event }) => event.id));
+      setPendingCareLogs((current) => current.filter((entry) => !failedIds.has(entry.id)));
       for (const { action } of buffered) {
         pendingCareActions.current.delete(action.id);
         setTrackers((current) => {
@@ -1630,7 +1640,6 @@ export default function App() {
       setUndoActions((current) => current.filter((action) => !failedIds.has(action.eventId)));
       setCloudError(cause instanceof Error ? cause.message : "Could not save care entries.");
       setCloudRefreshTick((tick) => tick + 1);
-      buffered.forEach(({ id }) => settleOptimisticCareLog(id));
     } finally {
       careEventFlushInFlight.current = false;
       if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
@@ -1639,13 +1648,6 @@ export default function App() {
 
   const scheduleCareEventFlush = () => {
     pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
-  };
-
-  const settleOptimisticCareLog = (eventId: string) => {
-    const settle = pendingCareLogSettlements.current.get(eventId);
-    if (!settle) return;
-    pendingCareLogSettlements.current.delete(eventId);
-    settle();
   };
 
   useEffect(() => {
@@ -1672,7 +1674,7 @@ export default function App() {
         const canceled = pendingCareEventBuffer.current.remove(reversesEventId);
         if (canceled) {
           pendingCareActions.current.delete(canceled.action.id);
-          settleOptimisticCareLog(canceled.id);
+          setPendingCareLogs((current) => current.filter((entry) => entry.id !== canceled.id));
           pendingCareEventBuffer.current.clearScheduledFlush();
           if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
           return eventId;
@@ -1716,11 +1718,7 @@ export default function App() {
           amountDelta: inferredDelta,
           reversesEventId,
         };
-      const optimisticCompletion = new Promise<void>((resolve) => pendingCareLogSettlements.current.set(eventId, resolve));
-      startTransition(async () => {
-        addOptimisticCareLog({ type: "append", entry: pendingLog });
-        await optimisticCompletion;
-      });
+      setPendingCareLogs((current) => [pendingLog, ...current].slice(0, 500));
       pendingCareEventBuffer.current.enqueue({ id: eventId, event: actionEvent, action: pendingAction, log: pendingLog });
       scheduleCareEventFlush();
       return eventId;
@@ -2210,27 +2208,39 @@ export default function App() {
     : activeGoal && Number(activeValue) >= activeGoal
       ? `You’ve reached ${selectedCat.name}’s ${activeItem.shortLabel.toLowerCase()} goal. Check before adding more.`
       : "";
-  const now = new Date();
-  const activityEntries = optimisticCareLogs.filter((entry) => {
-    const timestamp = new Date(entry.timestamp);
+  const visibleActivityEntries = useMemo(() => {
+    if (!showBreakdown) return [];
+    const now = new Date();
+    const timezone = cloudFamily?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     const todayWindow = cloudFamily ? getFamilyCareWindow(cloudFamily.timezone, now) : undefined;
-    const isToday = todayWindow
-      ? timestamp >= new Date(todayWindow.todayFrom) && timestamp < new Date(todayWindow.tomorrowFrom)
-      : timestamp.getFullYear() === now.getFullYear() && timestamp.getMonth() === now.getMonth() && timestamp.getDate() === now.getDate();
-    const isInPeriod = activeAction.targetCadence === "weekly"
-      ? todayWindow
-        ? timestamp >= new Date(todayWindow.weekFrom) && timestamp < new Date(todayWindow.tomorrowFrom)
-        : getLocalWeekKey(timestamp) === getLocalWeekKey(now)
-      : activeAction.targetCadence === "monthly"
-        ? todayWindow ? timestamp >= new Date(startOfDayInZone(`${todayWindow.today.slice(0, 7)}-01`, cloudFamily?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)) && timestamp < new Date(todayWindow.tomorrowFrom)
-          : timestamp.getFullYear() === now.getFullYear() && timestamp.getMonth() === now.getMonth()
-        : isToday;
-    const isCareAction = getCareLogDelta(entry) !== undefined
-      || entry.detail.startsWith("Completed")
-      || entry.detail === "Marked done";
-    return String(entry.catId) === String(selectedId) && (entry.metric ? entry.metric === activeMetric : entry.what === metricLabels[activeMetric]) && isInPeriod && isCareAction;
-  });
-  const visibleActivityEntries = batchCareLogs(removeUndoneCareLogs(activityEntries));
+    const todayFrom = todayWindow ? new Date(todayWindow.todayFrom).getTime() : undefined;
+    const tomorrowFrom = todayWindow ? new Date(todayWindow.tomorrowFrom).getTime() : undefined;
+    const weekFrom = todayWindow ? new Date(todayWindow.weekFrom).getTime() : undefined;
+    const monthFrom = todayWindow ? new Date(startOfDayInZone(`${todayWindow.today.slice(0, 7)}-01`, timezone)).getTime() : undefined;
+    const localDay = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    const localMonth = `${now.getFullYear()}-${now.getMonth()}`;
+    const localWeek = getLocalWeekKey(now);
+    const activityEntries = optimisticCareLogs.filter((entry) => {
+      const timestamp = new Date(entry.timestamp);
+      const time = timestamp.getTime();
+      const isInPeriod = activeAction.targetCadence === "weekly"
+        ? todayWindow
+          ? time >= weekFrom! && time < tomorrowFrom!
+          : getLocalWeekKey(timestamp) === localWeek
+        : activeAction.targetCadence === "monthly"
+          ? todayWindow
+            ? time >= monthFrom! && time < tomorrowFrom!
+            : `${timestamp.getFullYear()}-${timestamp.getMonth()}` === localMonth
+          : todayWindow
+            ? time >= todayFrom! && time < tomorrowFrom!
+            : `${timestamp.getFullYear()}-${timestamp.getMonth()}-${timestamp.getDate()}` === localDay;
+      const isCareAction = getCareLogDelta(entry) !== undefined
+        || entry.detail.startsWith("Completed")
+        || entry.detail === "Marked done";
+      return String(entry.catId) === String(selectedId) && (entry.metric ? entry.metric === activeMetric : entry.what === metricLabels[activeMetric]) && isInPeriod && isCareAction;
+    });
+    return batchCareLogs(removeUndoneCareLogs(activityEntries));
+  }, [showBreakdown, optimisticCareLogs, cloudFamily?.timezone, activeAction.targetCadence, selectedId, activeMetric]);
   const contributionTimeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const contributionPeriod = activeAction.targetCadence === "weekly" ? "This week" : activeAction.targetCadence === "monthly" ? "This month" : "Today";
 
@@ -2688,7 +2698,7 @@ export default function App() {
             </section>
           </div>, document.body)}
 
-          <CareLogPanel cat={selectedCat} logs={optimisticCareLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={() => setCareLogExpanded((open) => !open)} />
+          <CareLogPanel cat={selectedCat} logs={careLogExpanded ? optimisticCareLogs : careLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={toggleCareLog} />
         </section>
 
         <div className="desktop-dashboard">
@@ -2793,7 +2803,7 @@ export default function App() {
             <div className="yarn" aria-hidden="true"><span /><i /></div>
           </article>
         </section>
-        <CareLogPanel cat={selectedCat} logs={optimisticCareLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={() => setCareLogExpanded((open) => !open)} />
+        <CareLogPanel cat={selectedCat} logs={careLogExpanded ? optimisticCareLogs : careLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={toggleCareLog} />
         </div>
       </main>
       </div>

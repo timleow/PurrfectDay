@@ -410,6 +410,26 @@ describe("care tracking corrections", () => {
     expect(screen.getByRole("button", { name: /Who fed\?/ }).querySelector("span")?.textContent).toBe("10");
   });
 
+  it("commits add and undo taps within the 100 ms mobile response budget", async () => {
+    const user = userEvent.setup();
+    const { container } = renderApp();
+    await chooseTrackingMode(user, /Treats/);
+    const count = () => Number(container.querySelector(".big-tap-card .big-count")?.textContent?.match(/^\s*(\d+)/)?.[1]);
+
+    for (let action = 0; action < 8; action += 1) {
+      const addStartedAt = performance.now();
+      fireEvent.click(screen.getByRole("button", { name: "Tap to add one" }));
+      expect(count()).toBe(1);
+      expect(performance.now() - addStartedAt, `add tap ${action + 1} should render immediately`).toBeLessThan(100);
+
+      const undoButton = within(container.querySelector(".big-tap-wrap")!).getByRole("button", { name: /Undo recent care action/ });
+      const undoStartedAt = performance.now();
+      fireEvent.click(undoButton);
+      expect(count()).toBe(0);
+      expect(performance.now() - undoStartedAt, `undo tap ${action + 1} should render immediately`).toBeLessThan(100);
+    }
+  });
+
   it("uses a prominent selected cat avatar", () => {
     const css = readFileSync("src/index.css", "utf8");
     expect(css).toMatch(/\.cat-avatar-large\s*\{\s*width:\s*96px;\s*height:\s*96px;/);
