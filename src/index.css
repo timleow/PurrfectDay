@@ -2029,6 +2029,16 @@ h1 {
 .phone-notifications-setting button { min-height: 34px; border: 1px solid #e6c8b3; border-radius: 11px; color: #a96948; background: #fff7ef; font: inherit; font-size: 10px; font-weight: 750; cursor: pointer; }
 .phone-notifications-setting button:disabled { opacity: .7; cursor: default; }
 .phone-notifications-setting small { color: #85877f; font-size: 9px; line-height: 1.4; }
+.notification-opt-in-backdrop { z-index: 1550; }
+.notification-opt-in-dialog { width: min(100%, 370px); padding: 25px; }
+.notification-opt-in-dialog .modal-icon { margin-bottom: 13px; background: #6f9274; }
+.notification-opt-in-dialog h2 { color: #dc8262; font-family: "Fredoka", sans-serif; }
+.notification-opt-in-dialog > p { margin: 7px 0 0; color: #74786f; font-size: 13px; line-height: 1.55; }
+.notification-opt-in-message { display: block; margin-top: 12px; color: #a45e4f; font-size: 12px; line-height: 1.45; }
+.notification-opt-in-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 21px; }
+.notification-opt-in-actions button { min-height: 40px; padding: 0 13px; border: 1px solid #e8e2d8; border-radius: 12px; color: #59645b; background: #f3f1ec; cursor: pointer; font: inherit; font-size: 12px; font-weight: 750; }
+.notification-opt-in-actions .notification-opt-in-enable { border-color: #66856b; color: #fff; background: #66856b; }
+.notification-opt-in-actions button:disabled { cursor: wait; opacity: .6; }
 @keyframes notification-pop-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes notification-pop-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-4px) scale(.985); } }
 
@@ -2081,6 +2091,12 @@ h1 {
 :root[data-theme="dark"] .phone-notifications-setting { border-color: #3d4841; }
 :root[data-theme="dark"] .phone-notifications-setting button { border-color: #655043; color: #f0c6aa; background: #3a302b; }
 :root[data-theme="dark"] .phone-notifications-setting small { color: #aab1aa; }
+:root[data-theme="dark"] .notification-opt-in-dialog { border-color: #414a43; color: #e8e8e1; background: #29332d; }
+:root[data-theme="dark"] .notification-opt-in-dialog h2 { color: #e69a77; }
+:root[data-theme="dark"] .notification-opt-in-dialog > p { color: #b1b9b1; }
+:root[data-theme="dark"] .notification-opt-in-message { color: #efb8b0; }
+:root[data-theme="dark"] .notification-opt-in-actions button { border-color: #47534b; color: #d4e1d5; background: #354039; }
+:root[data-theme="dark"] .notification-opt-in-actions .notification-opt-in-enable { border-color: #66856b; color: #fff; background: #66856b; }
 :root[data-theme="dark"] .treat-green { --item-color: #a5c087; --item-bg: #354230; }
 :root[data-theme="dark"] .kibble-brown { --item-color: #d2a078; --item-bg: #47382c; }
 :root[data-theme="dark"] .wet-beige { --item-color: #dfc18c; --item-bg: #453c2c; }

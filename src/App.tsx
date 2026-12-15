@@ -989,8 +989,10 @@ export default function App() {
   const [recentWindowNow, setRecentWindowNow] = useState(() => Date.now());
   const [showNotifications, setShowNotifications] = useState(false);
   const [pushSubscriptionActive, setPushSubscriptionActive] = useState(false);
+  const [pushSubscriptionChecked, setPushSubscriptionChecked] = useState(false);
   const [pushSubscriptionBusy, setPushSubscriptionBusy] = useState(false);
   const [pushSubscriptionMessage, setPushSubscriptionMessage] = useState("");
+  const [showPhoneNotificationsPrompt, setShowPhoneNotificationsPrompt] = useState(false);
   const [pullGestureActive, setPullGestureActive] = useState(false);
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const pullStart = useRef<{ x: number; y: number } | null>(null);
@@ -1271,6 +1273,7 @@ export default function App() {
       await savePushSubscription(subscription);
       setPushSubscriptionActive(true);
       setPushSubscriptionMessage("Phone notifications are on for this device.");
+      setShowPhoneNotificationsPrompt(false);
     } catch (cause) {
       setPushSubscriptionMessage(cause instanceof Error ? cause.message : "Could not enable phone notifications.");
     } finally {
@@ -1773,11 +1776,33 @@ export default function App() {
   }, [cloudSession?.user.id]);
 
   useEffect(() => {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-    void navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription())
-      .then((subscription) => setPushSubscriptionActive(Boolean(subscription)))
-      .catch(() => setPushSubscriptionActive(false));
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushSubscriptionChecked(true);
+      return;
+    }
+    void navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => {
+        setPushSubscriptionActive(Boolean(subscription) && Notification.permission === "granted");
+        setPushSubscriptionChecked(true);
+      })
+      .catch(() => setPushSubscriptionChecked(true));
   }, []);
+
+  useEffect(() => {
+    const userId = cloudSession?.user.id;
+    if (!userId || !cloudFamily || cloudWorkspaceLoading || !pushSubscriptionChecked) return;
+    if (!import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    if (pushSubscriptionActive) return;
+    const promptKey = `purrfect-phone-notifications-prompted:${userId}`;
+    if (localStorage.getItem(promptKey)) return;
+    localStorage.setItem(promptKey, "shown");
+    setShowPhoneNotificationsPrompt(true);
+  }, [cloudSession?.user.id, cloudFamily?.id, cloudWorkspaceLoading, pushSubscriptionActive, pushSubscriptionChecked]);
+
+  useEffect(() => {
+    if (!cloudSession?.user.id) setShowPhoneNotificationsPrompt(false);
+  }, [cloudSession?.user.id]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -3093,6 +3118,18 @@ export default function App() {
       {activeTab === "family" && <Suspense fallback={<PageChunkFallback label="family" />}>
         <FamilyPortal cats={cats} initialFamily={cloudFamily ?? undefined} initialMembers={cloudFamily ? cloudMembers : undefined} initialSession={cloudSession} workspaceReady={!cloudWorkspaceLoading} onRegisterExitGuard={(guard) => { familyExitGuard.current = guard; }} onClose={() => { navigateToRaw(cloudFamily ? "care" : "cats"); setCloudRefreshTick((tick) => tick + 1); }} onManageCats={() => navigateToRaw("cats")} onSelectCat={(id) => { selectCat(id); navigateToRaw("care"); }} />
       </Suspense>}
+      {showPhoneNotificationsPrompt && <div className="modal-backdrop notification-opt-in-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !pushSubscriptionBusy) setShowPhoneNotificationsPrompt(false); }}>
+        <section aria-labelledby="phone-notifications-title" aria-describedby="phone-notifications-description" aria-modal="true" className="modal notification-opt-in-dialog" role="dialog">
+          <span aria-hidden="true" className="modal-icon"><Icon name="bell" size={24} /></span>
+          <h2 id="phone-notifications-title">Stay in the loop</h2>
+          <p id="phone-notifications-description">Get a gentle phone notification when someone in your family logs care for your cats.</p>
+          {pushSubscriptionMessage && <small className="notification-opt-in-message" role="status">{pushSubscriptionMessage}</small>}
+          <div className="notification-opt-in-actions">
+            <button disabled={pushSubscriptionBusy} onClick={() => setShowPhoneNotificationsPrompt(false)} type="button">Maybe later</button>
+            <button className="notification-opt-in-enable" disabled={pushSubscriptionBusy} onClick={() => void enablePhoneNotifications()} type="button">{pushSubscriptionBusy ? "Enabling…" : "Enable notifications"}</button>
+          </div>
+        </section>
+      </div>}
       {pendingCatRemoval && <ConfirmDialog
         title={`Remove ${pendingCatRemoval.name}?`}
         description={`${pendingCatRemoval.name} will be removed from your family tracker. Their existing care history will be kept.`}
