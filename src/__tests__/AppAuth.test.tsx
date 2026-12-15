@@ -5,7 +5,10 @@ import App from "../App";
 
 const authMock = vi.hoisted(() => ({
   getSession: vi.fn(),
-  onAuthStateChange: vi.fn(),
+  onAuthStateChange: vi.fn((callback: (event: string, session: null) => void) => {
+    callback("INITIAL_SESSION", null);
+    return { data: { subscription: { unsubscribe: vi.fn() } } };
+  }),
   signInWithOAuth: vi.fn(),
 }));
 
@@ -24,6 +27,9 @@ vi.mock("../data/familyService", () => ({
   listFamilyMembers: vi.fn(),
   listTargets: vi.fn(),
   recordCareEvents: vi.fn(),
+  saveCatCareActions: vi.fn(),
+  savePushSubscription: vi.fn(),
+  sendCarePushNotifications: vi.fn(),
   saveTarget: vi.fn(),
   updateCat: vi.fn(),
   uploadCatPhoto: vi.fn(),
@@ -36,7 +42,10 @@ beforeEach(() => {
   localStorage.clear();
   document.documentElement.dataset.theme = "";
   authMock.getSession.mockResolvedValue({ data: { session: null }, error: null });
-  authMock.onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+  authMock.onAuthStateChange.mockImplementation((callback) => {
+    callback("INITIAL_SESSION", null);
+    return { data: { subscription: { unsubscribe: vi.fn() } } };
+  });
   authMock.signInWithOAuth.mockResolvedValue({ error: null });
 });
 
@@ -46,8 +55,9 @@ describe("signed-out app flow", () => {
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "Welcome to Purrfectday" })).not.toBeNull();
+    expect(authMock.getSession).not.toHaveBeenCalled();
     expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
-    const signIn = screen.getByRole("button", { name: "Continue with Google" });
+    const signIn = await screen.findByRole("button", { name: "Continue with Google" });
     expect(signIn.querySelector("svg")).not.toBeNull();
 
     await user.click(signIn);

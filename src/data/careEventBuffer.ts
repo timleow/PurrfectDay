@@ -1,4 +1,6 @@
-export const CARE_EVENT_BUFFER_MS = 10_000;
+/** Wait this long after the latest tap, then send the accumulated events FIFO. */
+export const CARE_EVENT_BUFFER_MS = 1_000;
+export const CARE_UNDO_REVEAL_MS = 10_000;
 
 /** FIFO buffer with O(1) enqueue/cancel and stable event order. */
 export class CareEventBuffer<T extends { id: string }> {
@@ -52,6 +54,15 @@ export class CareEventBuffer<T extends { id: string }> {
     return ready;
   }
 
+  values() {
+    const values: T[] = [];
+    for (let index = this.head; index < this.order.length; index += 1) {
+      const entry = this.entries.get(this.order[index]);
+      if (entry) values.push(entry.value);
+    }
+    return values;
+  }
+
   get nextFlushDelay() {
     this.skipCancelledHead();
     const firstId = this.order[this.head];
@@ -60,8 +71,10 @@ export class CareEventBuffer<T extends { id: string }> {
   }
 
   scheduleFlush(callback: () => void, delay = CARE_EVENT_BUFFER_MS) {
-    if (this.flushTimer !== null) return;
-    const wait = this.entries.size ? this.nextFlushDelay ?? delay : delay;
+    // A trailing debounce batches only consecutive taps. A new tap restarts the
+    // quiet period, instead of allowing the first tap to flush mid-burst.
+    this.clearScheduledFlush();
+    const wait = delay;
     this.flushTimer = window.setTimeout(() => {
       this.flushTimer = null;
       callback();

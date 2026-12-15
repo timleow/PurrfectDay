@@ -23,6 +23,9 @@ vi.mock("../data/familyService", () => ({
   listTargets: vi.fn(),
   recordCareEvents: vi.fn(),
   saveTarget: vi.fn(),
+  saveCatCareActions: vi.fn(),
+  savePushSubscription: vi.fn(),
+  sendCarePushNotifications: vi.fn(),
   uploadCatPhoto: vi.fn(),
   updateCat: vi.fn(),
   archiveCat: vi.fn(),
@@ -51,7 +54,7 @@ function renderApp() {
 }
 
 async function chooseTrackingMode(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
-  await user.click(screen.getByRole("button", { name: "Care Menu" }));
+  await user.click(screen.getByRole("button", { name: "Open care menu" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
 }
 
@@ -85,7 +88,7 @@ describe("tracking and family navigation", () => {
     renderApp();
     expect(screen.queryByText("Quick update")).toBeNull();
     expect(screen.queryByText("Change what you’re tracking")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     const dialog = screen.getByRole("dialog", { name: "Care tracker" });
     expect(within(dialog).getAllByRole("button")).toHaveLength(12);
     await user.click(within(dialog).getByRole("button", { name: /Play/ }));
@@ -98,7 +101,7 @@ describe("tracking and family navigation", () => {
     localStorage.setItem("purrfect-trackers", JSON.stringify({ "1": { pooped: true, peed: false } }));
     const user = userEvent.setup();
     const { container } = renderApp();
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     const menu = screen.getByRole("dialog", { name: "Care tracker" });
     const tiles = Array.from(menu.querySelectorAll(".care-action-tile-wrap"));
     expect(tiles.slice(-2).map((tile) => tile.textContent?.trim())).toEqual(["Poop", "Pee"]);
@@ -253,7 +256,7 @@ describe("tracking and family navigation", () => {
     await user.click(screen.getByRole("button", { name: "Save profile" }));
 
     expect((await screen.findAllByRole("heading", { name: "Miso" })).length).toBeGreaterThan(0);
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     const careMenu = screen.getByRole("dialog", { name: "Care tracker" });
     await user.click(within(careMenu).getByRole("button", { name: "Reorder care actions" }));
     await user.click(within(careMenu).getByRole("button", { name: "Drag Treats to reorder, or tap to edit" }));
@@ -284,7 +287,8 @@ describe("tracking and family navigation", () => {
     const user = userEvent.setup();
     renderApp();
     await chooseTrackingMode(user, /Treats/);
-    await user.click(screen.getAllByRole("button", { name: /Care log/ })[0]);
+    await user.click(screen.getByRole("button", { name: "Cats" }));
+    await user.click(await screen.findByRole("button", { name: /Care log/ }));
     expect((await screen.findAllByText(/No care entries for today/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/by Alex/)).toBeNull();
     expect(screen.queryByText(/by Sam/)).toBeNull();
@@ -315,7 +319,8 @@ describe("tracking and family navigation", () => {
     const user = userEvent.setup();
     const { container } = renderApp();
     await chooseTrackingMode(user, /Treats/);
-    await user.click(screen.getAllByRole("button", { name: /Care log/ })[0]);
+    await user.click(screen.getByRole("button", { name: "Cats" }));
+    await user.click(await screen.findByRole("button", { name: /Care log/ }));
 
     const activityLog = within(container.querySelector(".activity-log-list")!);
     expect(activityLog.getByText("+4 · by Alex")).not.toBeNull();
@@ -325,7 +330,8 @@ describe("tracking and family navigation", () => {
   it("shows today's date picker and changes to By day when another date is chosen", async () => {
     const user = userEvent.setup();
     renderApp();
-    await user.click(screen.getAllByRole("button", { name: /Care log/ })[0]);
+    await user.click(screen.getByRole("button", { name: "Cats" }));
+    await user.click(await screen.findByRole("button", { name: /Care log/ }));
     expect((screen.getAllByLabelText("Choose a date")[0] as HTMLInputElement).value).toBe(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`);
     await user.click(screen.getAllByRole("button", { name: "Previous day" })[0]);
     expect(screen.getAllByRole("button", { name: "By day" })[0].getAttribute("aria-pressed")).toBe("true");
@@ -520,12 +526,14 @@ describe("care tracking corrections", () => {
     expect(container.querySelector(".record-card-heading > span")?.textContent).toBe("1");
     expect(container.querySelectorAll(".record-card-list li")).toHaveLength(1);
     expect(container.querySelector(".record-card-list")?.textContent).toContain("Added 100% of a can");
+    const dateStamp = container.querySelector(".record-card-list li time span");
+    expect(dateStamp?.textContent).toMatch(/[A-Za-z]{3} \d{1,2}, \d{4}/);
   });
 
   it("edits a care target from the care menu and saves the chosen quantity", async () => {
     const user = userEvent.setup();
     const { container } = renderApp();
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     const menu = screen.getByRole("dialog", { name: "Care tracker" });
     await user.click(within(menu).getByRole("button", { name: "Reorder care actions" }));
     await user.click(within(menu).getByRole("button", { name: "Drag Treats to reorder, or tap to edit" }));
@@ -548,7 +556,7 @@ describe("care tracking corrections", () => {
   it("offers custom care actions from the last menu tile and shows direct drag handles in edit mode", async () => {
     const user = userEvent.setup();
     const { container } = renderApp();
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     let menu = screen.getByRole("dialog", { name: "Care tracker" });
     const menuCss = readFileSync("src/index.css", "utf8");
     expect(menuCss).toMatch(/\.track-picker-backdrop\s*\{[^}]*z-index:\s*1300;/s);
@@ -562,7 +570,7 @@ describe("care tracking corrections", () => {
     expect(addActionDialog.parentElement?.parentElement).toBe(document.body);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Add a care action" })).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Care Menu" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
     menu = screen.getByRole("dialog", { name: "Care tracker" });
     await user.click(within(menu).getByRole("button", { name: "Reorder care actions" }));
     expect(within(menu).getByRole("button", { name: "Drag Kibble to reorder, or tap to edit" })).not.toBeNull();

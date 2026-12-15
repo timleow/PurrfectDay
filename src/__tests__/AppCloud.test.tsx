@@ -16,6 +16,8 @@ const cloudMocks = vi.hoisted(() => ({
   listTargets: vi.fn(),
   listCareEvents: vi.fn(),
   recordCareEvents: vi.fn(),
+  savePushSubscription: vi.fn(),
+  sendCarePushNotifications: vi.fn(),
 }));
 
 vi.mock("../data/supabase", () => ({
@@ -23,7 +25,10 @@ vi.mock("../data/supabase", () => ({
   supabase: {
     auth: {
       getSession: vi.fn(async () => ({ data: { session: { user: { id: "person-1", email: "member@example.com" } } }, error: null })),
-      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+      onAuthStateChange: vi.fn((callback: (event: string, session: { user: { id: string; email: string } }) => void) => {
+        queueMicrotask(() => callback("INITIAL_SESSION", { user: { id: "person-1", email: "member@example.com" } }));
+        return { data: { subscription: { unsubscribe: vi.fn() } } };
+      }),
     },
     channel: vi.fn(() => {
       const channel = {
@@ -49,14 +54,17 @@ vi.mock("../data/familyService", () => ({
   listFamilyMembers: cloudMocks.listFamilyMembers,
   listTargets: cloudMocks.listTargets,
   recordCareEvents: cloudMocks.recordCareEvents,
+  savePushSubscription: cloudMocks.savePushSubscription,
+  sendCarePushNotifications: cloudMocks.sendCarePushNotifications,
   saveTarget: vi.fn(),
+  saveCatCareActions: vi.fn(),
   updateCat: vi.fn(),
   uploadCatPhoto: vi.fn(),
 }));
 
 vi.mock("../components/FamilyPortal", () => ({ default: () => null }));
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -75,9 +83,65 @@ beforeEach(() => {
     cloudMocks.persistedEvents.push(...savedEvents);
     return savedEvents;
   });
+  cloudMocks.sendCarePushNotifications.mockResolvedValue(undefined);
 });
 
 describe("rapid shared-care updates", () => {
+  it("updates Recent immediately and keeps a care event visible after it persists", async () => {
+    window.history.replaceState(null, "", "/?tab=care");
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: "Mochi" });
+    const user = userEvent.setup();
+    const careTab = await screen.findByRole("button", { name: /^Care$/ });
+    await waitFor(() => expect(careTab.hasAttribute("disabled")).toBe(false));
+    await user.click(careTab);
+    const tapButton = await screen.findByRole("button", { name: "Tap to add one" });
+    await user.click(tapButton);
+
+    await waitFor(() => expect(container.querySelector(".mobile-tracker .recent-care-entry")?.textContent).toContain("Added 1 treat"));
+    expect(container.querySelector(".mobile-tracker .recent-care-entry")?.textContent).toContain("Added 1 treat");
+
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + CARE_EVENT_BUFFER_MS);
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    vi.restoreAllMocks();
+    await waitFor(() => expect(cloudMocks.recordCareEvents).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(localStorage.getItem("purrfect-care-event-outbox-v1:person-1")).toBeNull());
+    expect(container.querySelector(".mobile-tracker .recent-care-entry")?.textContent).toContain("Added 1 treat");
+  });
+
+  it("does not carry daily care totals into today from a previous day", async () => {
+    const yesterday = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+    cloudMocks.persistedEvents = [{
+      id: "yesterday-treat", family_id: "family-1", cat_id: "cat-1", actor_user_id: "person-1",
+      metric: "treats", amount_delta: 3, unit: "treats", detail: "Added 3 treats", occurred_at: yesterday,
+      action_name_snapshot: "Dental treats", action_icon_snapshot: "treat", action_unit_snapshot: "treats",
+    }];
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: "Mochi" });
+    expect(container.querySelector(".big-tap-card .big-count")?.textContent).toContain("0");
+  });
+
+  it("loads a separate care menu for each cat", async () => {
+    const actionFor = (name: string) => ({ key: "treats", name, shortName: name, icon: "treat", color: "treat-green", unit: "treats", behavior: "numeric", targetCadence: "daily", targetAmount: 4, animation: "playful" });
+    cloudMocks.listCats.mockResolvedValue([
+      { id: "cat-1", family_id: "family-1", name: "Mochi", color: "#79B8A9", photo_path: null, archived_at: null, care_actions: [actionFor("Mochi treats")] },
+      { id: "cat-2", family_id: "family-1", name: "Bean", color: "#91A8D4", photo_path: null, archived_at: null, care_actions: [actionFor("Bean treats")] },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Mochi" });
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
+    let menu = screen.getByRole("dialog", { name: "Care tracker" });
+    expect(within(menu).getByText("Mochi treats")).not.toBeNull();
+    await user.click(within(menu).getByRole("button", { name: "Close tracking options" }));
+    await user.click(screen.getByRole("button", { name: "Track care for Bean" }));
+    await user.click(screen.getByRole("button", { name: "Open care menu" }));
+    menu = screen.getByRole("dialog", { name: "Care tracker" });
+    expect(within(menu).getByText("Bean treats")).not.toBeNull();
+    expect(within(menu).queryByText("Mochi treats")).toBeNull();
+  });
+
   it("shows only other members' active care actions and stores notification reads per user", async () => {
     const now = Date.now();
     cloudMocks.listFamilyMembers.mockResolvedValue([
@@ -131,7 +195,8 @@ describe("rapid shared-care updates", () => {
     expect(within(recentCare).getByText(/Added 1 treat/).closest("li")?.querySelector(".notification-icon")?.classList.contains("treat-green")).toBe(true);
     expect(within(recentCare).getByText(/Added 1 spoon/).closest("li")?.querySelector(".notification-icon")?.classList.contains("kibble-brown")).toBe(true);
 
-    await user.click(screen.getAllByRole("button", { name: /Care log/ })[0]);
+    await user.click(screen.getByRole("button", { name: "Cats" }));
+    await user.click(await screen.findByRole("button", { name: /Care log/ }));
     const logIcons = container.querySelectorAll(".activity-log-list .activity-log-dot");
     expect([...logIcons].some((icon) => icon.classList.contains("treat-green"))).toBe(true);
   });
@@ -194,12 +259,21 @@ describe("rapid shared-care updates", () => {
   });
 
   it("keeps quick taps visible when a stale server snapshot arrives", async () => {
+    window.history.replaceState(null, "", "/?tab=care");
     const { container } = render(<App />);
-    const tapButton = await screen.findByRole("button", { name: "Tap to add one" });
+    await screen.findByRole("heading", { name: "Mochi" });
     const user = userEvent.setup();
+    const careTab = await screen.findByRole("button", { name: /^Care$/ });
+    await waitFor(() => expect(careTab.hasAttribute("disabled")).toBe(false));
+    await user.click(careTab);
+    const tapButton = await screen.findByRole("button", { name: "Tap to add one" });
     await user.click(tapButton);
     await user.click(tapButton);
     expect(container.querySelector(".big-tap-card .big-count")?.textContent).toContain("2");
+    await waitFor(() => expect(container.querySelector(".mobile-tracker .recent-care-entry")?.textContent).toContain("Added 2 treats"));
+    const recentList = container.querySelector(".mobile-tracker .recent-care-list");
+    expect(recentList?.querySelector(".recent-care-entry")?.textContent).toContain("Added 2 treats");
+    expect(JSON.parse(localStorage.getItem("purrfect-care-event-outbox-v1:person-1") ?? "[]")).toHaveLength(2);
     expect(cloudMocks.recordCareEvents).not.toHaveBeenCalled();
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + CARE_EVENT_BUFFER_MS);
@@ -208,6 +282,8 @@ describe("rapid shared-care updates", () => {
     expect(cloudMocks.recordCareEvents).toHaveBeenCalledTimes(1);
     expect(cloudMocks.recordCareEvents.mock.calls[0][0]).toHaveLength(2);
     expect(cloudMocks.recordCareEvents.mock.calls[0][0].map((event: Record<string, unknown>) => event.detail)).toEqual(["Added 1 treat", "Added 1 treat"]);
+    await waitFor(() => expect(localStorage.getItem("purrfect-care-event-outbox-v1:person-1")).toBeNull());
+    expect(recentList?.querySelector(".recent-care-entry")?.textContent).toContain("Added 2 treats");
 
     cloudMocks.returnStaleEvents = true;
     expect(cloudMocks.channelCallback).not.toBeNull();

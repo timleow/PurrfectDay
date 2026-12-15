@@ -1,4 +1,5 @@
 .analytics-page { min-height: 100vh; padding: 22px clamp(16px, 5vw, 64px) 116px; color: #29342f; background: var(--page-background); }
+.app-root:has(.cats-care-history) .analytics-page { min-height: auto; padding-bottom: 8px; }
 .app-root:has(.analytics-page) > .app-utility-bar { background: var(--page-background); }
 .analytics-header, .analytics-range, .analytics-period, .analytics-overview, .analytics-card { width: min(100%, 1040px); margin-right: auto; margin-left: auto; }
 .analytics-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 20px; }

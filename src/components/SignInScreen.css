@@ -27,6 +27,8 @@
 .sign-in-brand > span:last-child > span { color: #dc8262; }
 
 .sign-in-brand-mark {
+  position: relative;
+  isolation: isolate;
   display: grid;
   width: 38px;
   height: 38px;
@@ -36,6 +38,12 @@
   background: #dc8262;
   box-shadow: 0 5px 12px rgba(185, 98, 67, .2);
   font-size: 21px;
+}
+
+.sign-in-brand-mark img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
 }
 
 .sign-in-card {
@@ -64,6 +72,12 @@
   color: #dc8262;
   background: #fff0e8;
   font-size: 27px;
+}
+
+.sign-in-paw img {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
 }
 
 .sign-in-eyebrow {

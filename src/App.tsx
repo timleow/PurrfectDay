@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Session } from "@supabase/supabase-js";
 import CareIcon, { type IconName } from "./components/CareIcon";
 import ConfirmDialog from "./components/ConfirmDialog";
+import HolidaySnow from "./components/HolidaySnow";
 import SignInScreen from "./components/SignInScreen";
 import { blobToDataUrl, compressCatPhoto, cropCatPhoto } from "./data/catPhoto";
 import { addDateKeyDays, dateKeyInZone, getFamilyCareWindow, startOfDayInZone } from "./data/dateWindows";
@@ -11,7 +12,8 @@ import type { CareLog, TrackableKey } from "./data/careLogBatching";
 import { debounce } from "./data/debounce";
 import { appendWorkspaceEvents, clearWorkspaceCache, readWorkspaceCache, writeWorkspaceCache } from "./data/workspaceCache";
 import { canUndoCareAction, undoNumericDelta, undoWetFoodDelta } from "./data/undoCareAction";
-import { CARE_EVENT_BUFFER_MS, CareEventBuffer } from "./data/careEventBuffer";
+import { CARE_EVENT_BUFFER_MS, CARE_UNDO_REVEAL_MS, CareEventBuffer } from "./data/careEventBuffer";
+import { readCareEventOutbox, writeCareEventOutbox } from "./data/careEventOutbox";
 import { moveCareAction } from "./data/careActionOrder";
 import {
   addCat as addCloudCat,
@@ -22,8 +24,10 @@ import {
   listFamilyMembers,
   listTargets,
   recordCareEvents,
+  savePushSubscription,
+  sendCarePushNotifications,
   saveTarget,
-  saveFamilyCareActions,
+  saveCatCareActions,
   archiveCat as archiveCloudCat,
   updateCat as updateCloudCat,
   uploadCatPhoto,
@@ -50,6 +54,7 @@ type Cat = {
   color: string;
   initial: string;
   photo?: string;
+  careActions?: CareActionConfig[];
 };
 
 type Tracker = {
@@ -81,6 +86,7 @@ type PendingCareAction = {
 
 type BufferedCareEvent = {
   id: string;
+  userId?: string;
   event: Omit<CareEvent, "actor_user_id">;
   action: PendingCareAction;
   log: CareLog;
@@ -91,6 +97,12 @@ function mergePendingCareLogs(savedLogs: CareLog[], pendingLogs: CareLog[]) {
   if (!pendingLogs.length) return savedLogs;
   const pendingIds = new Set(pendingLogs.map((entry) => entry.id));
   return [...pendingLogs, ...savedLogs.filter((entry) => !pendingIds.has(entry.id))].slice(0, 500);
+}
+
+function mergeCareEventSnapshots(current: CareEvent[], incoming: CareEvent[], familyId: string) {
+  const byId = new Map(current.filter((event) => event.family_id === familyId).map((event) => [event.id, event]));
+  incoming.forEach((event) => byId.set(event.id, event));
+  return [...byId.values()].sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 500);
 }
 
 type PickerOption = { value: string; label: string; icon: IconName };
@@ -348,7 +360,7 @@ function trackerFromCloud(catId: string, events: CareEvent[], targets: TargetRul
   };
 }
 
-function careLogsFromCloud(events: CareEvent[], members: FamilyMember[], userId: string, fallbackName: string, timezone: string): CareLog[] {
+function careLogsFromCloud(events: CareEvent[], members: FamilyMember[], userId: string, fallbackName: string, timezone: string, actionsByCat: Map<string, CareActionConfig[]> = new Map()): CareLog[] {
   const endOfToday = new Date(getFamilyCareWindow(timezone).tomorrowFrom);
   const actorNames = new Map(members.map((member) => [member.user_id, member.display_name || member.email.split("@")[0]]));
   return events.filter((event) => new Date(event.occurred_at) < endOfToday).flatMap((event) => {
@@ -357,11 +369,11 @@ function careLogsFromCloud(events: CareEvent[], members: FamilyMember[], userId:
       id: event.id,
       catId: event.cat_id,
       metric,
-      icon: event.action_icon_snapshot ?? undefined,
+      icon: event.action_icon_snapshot ?? careActionFor(actionsByCat.get(String(event.cat_id)) ?? defaultCareActions, metric)?.icon,
       unit: event.action_unit_snapshot ?? event.unit,
       actorUserId: event.actor_user_id,
       who: actorNames.get(event.actor_user_id) ?? (event.actor_user_id === userId ? fallbackName : "Family member"),
-      what: event.action_name_snapshot ?? metricLabels[metric] ?? careActionFor(defaultCareActions, metric)?.name ?? metric,
+      what: event.action_name_snapshot ?? careActionFor(actionsByCat.get(String(event.cat_id)) ?? defaultCareActions, metric)?.name ?? metricLabels[metric] ?? metric,
       detail: event.detail,
       timestamp: event.occurred_at,
       amountDelta: Number(event.amount_delta),
@@ -449,6 +461,35 @@ function loadTrackers(saved: string | null): Record<string, Tracker> {
 }
 
 const Icon = CareIcon;
+
+function RecentCareDashboard({ entries, actions, timezone, onOpenMenu, onSelectCare, menuLabel = "Open care menu" }: {
+  entries: CareLog[];
+  actions: CareActionConfig[];
+  timezone: string;
+  onOpenMenu: () => void;
+  onSelectCare: (key: string) => void;
+  menuLabel?: string;
+}) {
+  return (
+    <section aria-label="Recent care" className="recent-care-dashboard">
+      <header className="recent-care-heading">
+        <strong>Recent</strong>
+        <button aria-label={menuLabel} className="track-picker-trigger recent-care-menu-button" onClick={onOpenMenu} type="button"><Icon name="more" size={16} />Care Menu</button>
+      </header>
+      {entries.length ? <div className="recent-care-list">{[...entries].sort((left, right) =>
+        new Date(right.latestTimestamp ?? right.timestamp).getTime() - new Date(left.latestTimestamp ?? left.timestamp).getTime(),
+      ).map((entry) => {
+        const action = careActionFor(actions, getLogMetric(entry));
+        const icon = (entry.icon ?? action?.icon ?? "paw") as IconName;
+        const timestamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: timezone }).format(new Date(entry.timestamp));
+        return <button aria-label={action ? `Show ${action.name} in care tracker` : `${entry.what} is no longer tracked`} className={`recent-care-entry ${action?.color ?? "aqua"}`} disabled={!action} key={entry.id} onClick={() => action && onSelectCare(action.key)} type="button">
+          <span className="recent-care-icon"><Icon name={icon} size={17} /></span>
+          <div><strong>{entry.what}</strong><span>{entry.detail || "Care recorded"}</span><small>{entry.who} · <time dateTime={entry.timestamp}>{timestamp}</time></small></div>
+        </button>;
+      })}</div> : <p className="recent-care-empty">No care in the last 3 hours.</p>}
+    </section>
+  );
+}
 
 const CatAvatar = memo(function CatAvatar({
   cat,
@@ -667,12 +708,12 @@ const CareLogPanel = memo(function CareLogPanel({
   };
 
   return (
-    <section className={`activity-log ${expanded ? "is-expanded" : ""}`} aria-label={`${cat.name} activity log`}>
+    <section className={`activity-log ${expanded ? "is-expanded" : ""}`} aria-label={`${cat.name} care history`}>
       <button className="activity-log-toggle" aria-expanded={expanded} onClick={onToggle} type="button">
         <span className="activity-log-heading">
           <span className="activity-log-title">
             <span className="activity-log-title-icon"><Icon name="calendar" size={16} /></span>
-            <strong>Care log</strong>
+            <strong>Care log · {cat.name}</strong>
           </span>
           <span className="activity-log-summary">
             <span className="activity-log-count">{visibleLogs.length} {visibleLogs.length === 1 ? "activity" : "activities"}</span>
@@ -893,6 +934,7 @@ export default function App() {
   const [cloudEvents, setCloudEvents] = useState<CareEvent[]>([]);
   const pendingCareActions = useRef(new Map<string, PendingCareAction>());
   const pendingCareEventBuffer = useRef(new CareEventBuffer<BufferedCareEvent>());
+  const careEventSubmittingIds = useRef(new Set<string>());
   const careEventFlushInFlight = useRef(false);
   const cachedUserId = useRef<string | null>(null);
   const [cloudTargets, setCloudTargets] = useState<TargetRule[]>([]);
@@ -944,7 +986,11 @@ export default function App() {
   const [undoActions, setUndoActions] = useState<UndoAction[]>([]);
   const [undoRevealUntil, setUndoRevealUntil] = useState(0);
   const [undoNow, setUndoNow] = useState(() => Date.now());
+  const [recentWindowNow, setRecentWindowNow] = useState(() => Date.now());
   const [showNotifications, setShowNotifications] = useState(false);
+  const [pushSubscriptionActive, setPushSubscriptionActive] = useState(false);
+  const [pushSubscriptionBusy, setPushSubscriptionBusy] = useState(false);
+  const [pushSubscriptionMessage, setPushSubscriptionMessage] = useState("");
   const [pullGestureActive, setPullGestureActive] = useState(false);
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const pullStart = useRef<{ x: number; y: number } | null>(null);
@@ -956,6 +1002,19 @@ export default function App() {
   const profileExit = useExitAnimation(profileEditCatId !== null, () => setProfileEditCatId(null));
   const notificationsExit = useExitAnimation(showNotifications, () => setShowNotifications(false));
   const trackPickerExit = useExitAnimation(showTrackPicker, () => setShowTrackPicker(false));
+
+  const selectCat = (catId: number | string) => {
+    setSelectedId(catId);
+    const cat = cats.find((entry) => String(entry.id) === String(catId));
+    if (cat?.careActions) {
+      const hiddenKeys = cat.careActions.filter((action) => action.deleted).map((action) => action.key);
+      setCareActionDeletions(hiddenKeys);
+      setCareActions(mergeCareActions(cat.careActions, hiddenKeys));
+    } else if (cloudFamily) {
+      setCareActionDeletions([]);
+      setCareActions(mergeCareActions());
+    }
+  };
 
   const requestDiscardableClose = (dirty: boolean, close: () => void, reset: () => void, description: string) => {
     if (!dirty) { close(); return; }
@@ -1143,6 +1202,11 @@ export default function App() {
   }, [cloudSession?.user.id]);
 
   useEffect(() => {
+    const interval = window.setInterval(() => setRecentWindowNow(Date.now()), 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
     const now = Date.now();
     const nextUndoExpiry = undoActions.length
       ? Math.min(...undoActions.map((entry) => entry.timestamp + 15001))
@@ -1186,6 +1250,33 @@ export default function App() {
     .slice(0, 30), [careLogs, cloudSession?.user.id, currentMemberName]);
   const unreadNotificationCount = notificationEntries.filter((entry) => new Date(entry.latestTimestamp ?? entry.timestamp).getTime() > notificationsSeenAt).length;
   const notificationTimezone = cloudFamily?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const enablePhoneNotifications = async () => {
+    const applicationServerKey = import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY as string | undefined;
+    if (!applicationServerKey || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushSubscriptionMessage("Phone notifications are not configured for this app yet.");
+      return;
+    }
+    setPushSubscriptionBusy(true);
+    setPushSubscriptionMessage("");
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushSubscriptionMessage(permission === "denied" ? "Allow notifications in your phone settings to enable them here." : "Notifications were not enabled.");
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const normalizedKey = applicationServerKey.replace(/-/g, "+").replace(/_/g, "/");
+      const keyBytes = Uint8Array.from(atob(normalizedKey), (char) => char.charCodeAt(0));
+      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes });
+      await savePushSubscription(subscription);
+      setPushSubscriptionActive(true);
+      setPushSubscriptionMessage("Phone notifications are on for this device.");
+    } catch (cause) {
+      setPushSubscriptionMessage(cause instanceof Error ? cause.message : "Could not enable phone notifications.");
+    } finally {
+      setPushSubscriptionBusy(false);
+    }
+  };
   const todayNotificationKey = dateKeyInZone(new Date(), notificationTimezone);
   const yesterdayNotificationKey = addDateKeyDays(todayNotificationKey, -1);
   const notificationSections = notificationEntries.slice(0, 12).reduce<Array<{ key: string; label: string; entries: CareLog[] }>>((sections, entry) => {
@@ -1222,9 +1313,10 @@ export default function App() {
           <ol>{section.entries.map((entry) => {
             const metric = getLogMetric(entry);
             const catName = cats.find((cat) => String(cat.id) === String(entry.catId))?.name ?? "Cat";
-            return <li key={entry.id}><button onClick={() => { setSelectedId(entry.catId); navigateTo("care"); notificationsExit.dismiss(); }} type="button"><span className={`notification-icon ${metricColorClasses[metric] ?? "aqua"}`}><Icon name={(entry.icon as IconName) ?? metricIcons[metric] ?? "paw"} size={15} /></span><span className="notification-copy"><strong>{entry.who} · {catName}</strong><small>{entry.what} · {entry.detail}</small></span><time dateTime={entry.timestamp}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: notificationTimezone }).format(new Date(entry.timestamp))}</time></button></li>;
+            return <li key={entry.id}><button onClick={() => { selectCat(entry.catId); navigateTo("care"); notificationsExit.dismiss(); }} type="button"><span className={`notification-icon ${metricColorClasses[metric] ?? "aqua"}`}><Icon name={(entry.icon as IconName) ?? metricIcons[metric] ?? "paw"} size={15} /></span><span className="notification-copy"><strong>{entry.who} · {catName}</strong><small>{entry.what} · {entry.detail}</small></span><time dateTime={entry.timestamp}>{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: notificationTimezone }).format(new Date(entry.timestamp))}</time></button></li>;
           })}</ol>
         </section>) : <p className="notification-empty">Care check-ins from your family will show here.</p>}
+        {cloudSession && import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY && <div className="phone-notifications-setting"><button disabled={pushSubscriptionBusy || pushSubscriptionActive} onClick={() => void enablePhoneNotifications()} type="button">{pushSubscriptionBusy ? "Enabling…" : pushSubscriptionActive ? "Phone notifications enabled" : "Enable phone notifications"}</button>{pushSubscriptionMessage && <small role="status">{pushSubscriptionMessage}</small>}</div>}
         {unreadNotificationCount > 0 && <footer>{unreadNotificationCount} new {unreadNotificationCount === 1 ? "update" : "updates"}</footer>}
       </section>}
     </div>
@@ -1338,24 +1430,14 @@ export default function App() {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
-    let active = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      setCloudSession(data.session);
-      setAuthLoading(false);
-      if (error) setCloudError(error.message);
-    }).catch((cause: unknown) => {
-      if (!active) return;
-      setAuthLoading(false);
-      setCloudError(cause instanceof Error ? cause.message : "Could not check your sign-in.");
-    });
+    // Supabase restores its persisted browser session and emits INITIAL_SESSION.
+    // Listening once avoids starting a second, overlapping getSession() read.
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       setCloudSession(session);
       setAuthLoading(false);
       setCloudError("");
     });
     return () => {
-      active = false;
       authListener.subscription.unsubscribe();
     };
   }, []);
@@ -1411,18 +1493,19 @@ export default function App() {
       cachedUserId.current = userId;
       const cached = readWorkspaceCache(userId);
       if (cached) {
-        const cachedCats: Cat[] = cached.cats.map((cat) => ({ id: cat.id, name: cat.name, color: cat.color, initial: cat.initial, photo: cat.photo }));
+        const cachedCats: Cat[] = cached.cats.map((cat) => ({ id: cat.id, name: cat.name, color: cat.color, initial: cat.initial, photo: cat.photo, careActions: cat.care_actions }));
         const fallbackName = cloudSession.user.email?.split("@")[0] ?? "Family member";
         setCloudFamily(cached.family);
-        const hiddenActions = cached.family.care_actions?.filter((action) => action.deleted).map((action) => action.key) ?? [];
+        const selectedCachedCat = cachedCats.find((cat) => String(cat.id) === String(selectedId)) ?? cachedCats[0];
+        const hiddenActions = selectedCachedCat?.careActions?.filter((action) => action.deleted).map((action) => action.key) ?? [];
         setCareActionDeletions(hiddenActions);
-        setCareActions(mergeCareActions(cached.family.care_actions));
+        setCareActions(mergeCareActions(selectedCachedCat?.careActions, hiddenActions));
         setCloudMembers(cached.members);
         setCloudEvents(cached.events);
         setCloudTargets(cached.targets);
         setCats(cachedCats);
-        setCareLogs(careLogsFromCloud(cached.events, cached.members, userId, fallbackName, cached.family.timezone));
-        setTrackers(Object.fromEntries(cached.cats.map((cat) => [cat.id, trackerFromCloud(cat.id, cached.events, cached.targets, cached.family.timezone, mergeCareActions(cached.family.care_actions))])));
+        setCareLogs(careLogsFromCloud(cached.events, cached.members, userId, fallbackName, cached.family.timezone, new Map(cached.cats.map((cat) => [String(cat.id), cat.care_actions ?? []]))));
+        setTrackers(Object.fromEntries(cached.cats.map((cat) => [cat.id, trackerFromCloud(cat.id, cached.events, cached.targets, cached.family.timezone, mergeCareActions(cat.care_actions))])));
         setSelectedId((selected) => cachedCats.some((cat) => cat.id === selected) ? selected : cachedCats[0]?.id ?? "");
         if (!cachedCats.length) setActiveTab("cats");
         setCloudWorkspaceLoading(false);
@@ -1465,15 +1548,18 @@ export default function App() {
           color: cat.color,
           initial: cat.name[0]?.toUpperCase() ?? "?",
           photo: cachedPhotos.get(cat.id)?.path === cat.photo_path ? cachedPhotos.get(cat.id)?.url : undefined,
+          careActions: cat.care_actions,
         }));
         const actorNames = new Map(members.map((member) => [member.user_id, member.display_name || member.email.split("@")[0]]));
-        const appLogs = careLogsFromCloud(events, members, userId, cloudSession.user.email?.split("@")[0] ?? "Family member", family.timezone);
+        const reconciledEvents = mergeCareEventSnapshots(cloudEvents, events, family.id);
+        const appLogs = careLogsFromCloud(reconciledEvents, members, userId, cloudSession.user.email?.split("@")[0] ?? "Family member", family.timezone, new Map(remoteCats.map((cat) => [String(cat.id), cat.care_actions ?? []])));
         setCloudFamily(family);
-        const hiddenActions = family.care_actions?.filter((action) => action.deleted).map((action) => action.key) ?? [];
+        const selectedCloudCat = appCats.find((cat) => String(cat.id) === String(selectedId)) ?? appCats[0];
+        const hiddenActions = selectedCloudCat?.careActions?.filter((action) => action.deleted).map((action) => action.key) ?? [];
         setCareActionDeletions(hiddenActions);
-        setCareActions(mergeCareActions(family.care_actions));
+        setCareActions(mergeCareActions(selectedCloudCat?.careActions, hiddenActions));
         setCloudMembers(members);
-        setCloudEvents(events);
+        setCloudEvents(reconciledEvents);
         setCloudTargets(targets);
         setCats(appCats);
         void Promise.all(remoteCats.map(async (cat) => ({
@@ -1487,6 +1573,7 @@ export default function App() {
             color: cat.color,
             initial: cat.name[0]?.toUpperCase() ?? "?",
             photo: cat.photoUrl,
+            careActions: cat.care_actions,
           }));
           setCats(refreshedCats);
           writeWorkspaceCache(userId, {
@@ -1494,7 +1581,7 @@ export default function App() {
             cats: catsWithPhotos.map((cat) => ({ ...cat, initial: cat.name[0]?.toUpperCase() ?? "?", photo: cat.photoUrl })),
             members,
             targets,
-            events,
+            events: reconciledEvents,
           });
         }).catch(() => undefined);
         if (!appCats.length) {
@@ -1503,9 +1590,9 @@ export default function App() {
         }
         setCareLogs(appLogs);
         setMemberName(actorNames.get(cloudSession.user.id) ?? cloudSession.user.email?.split("@")[0] ?? "Family member");
-        const unmatchedEventIds = new Set(events.map((event) => event.id));
+        const unmatchedEventIds = new Set(reconciledEvents.map((event) => event.id));
         for (const [actionId, action] of pendingCareActions.current) {
-          const matchingEvent = events.find((event) => {
+          const matchingEvent = reconciledEvents.find((event) => {
             if (!unmatchedEventIds.has(event.id)) return false;
             if (event.cat_id !== action.catId || event.actor_user_id !== cloudSession.user.id) return false;
             if (event.metric !== metricToDatabase(action.metric) || Math.abs(Number(event.amount_delta) - action.amountDelta) > 0.000001) return false;
@@ -1521,7 +1608,7 @@ export default function App() {
           pendingByCat.set(action.catId, [...(pendingByCat.get(action.catId) ?? []), action]);
         }
         setTrackers(Object.fromEntries(remoteCats.map((cat) => {
-          const baseTracker = trackerFromCloud(cat.id, events, targets, family.timezone, mergeCareActions(family.care_actions));
+          const baseTracker = trackerFromCloud(cat.id, reconciledEvents, targets, family.timezone, mergeCareActions(cat.care_actions));
           const trackerWithPending = (pendingByCat.get(cat.id) ?? []).reduce(
             (current, action) => applyCareAction(current, action.metric, action.amountDelta),
             baseTracker,
@@ -1540,6 +1627,23 @@ export default function App() {
     })();
     return () => { active = false; };
   }, [cloudSession?.user.id, cloudRefreshTick]);
+
+  useEffect(() => {
+    if (!cloudFamily) return;
+    const today = getFamilyCareWindow(cloudFamily.timezone).today;
+    const tomorrow = new Date(getFamilyCareWindow(cloudFamily.timezone).tomorrowFrom).getTime();
+    const timer = window.setTimeout(() => setCloudRefreshTick((tick) => tick + 1), Math.max(100, tomorrow - Date.now() + 100));
+    const refreshIfDayChanged = () => {
+      if (getFamilyCareWindow(cloudFamily.timezone).today !== today) setCloudRefreshTick((tick) => tick + 1);
+    };
+    window.addEventListener("focus", refreshIfDayChanged);
+    document.addEventListener("visibilitychange", refreshIfDayChanged);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshIfDayChanged);
+      document.removeEventListener("visibilitychange", refreshIfDayChanged);
+    };
+  }, [cloudFamily?.id, cloudFamily?.timezone, cloudRefreshTick]);
 
   useEffect(() => {
     const client = supabase;
@@ -1600,20 +1704,26 @@ export default function App() {
       if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents(), 250);
       return;
     }
-    const buffered = pendingCareEventBuffer.current.drainReady();
+    const buffered = pendingCareEventBuffer.current.drainAll();
     if (!buffered.length) {
-      if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
       return;
     }
+    const outboxUserId = buffered[0].userId ?? cloudSession?.user.id;
+    // Keep an on-device copy while the request is in flight. A suspended or
+    // killed PWA can resume and safely retry the same event ids later.
+    buffered.forEach((entry) => pendingCareEventBuffer.current.enqueue(entry));
+    buffered.forEach((entry) => careEventSubmittingIds.current.add(entry.id));
     careEventFlushInFlight.current = true;
+    let retryDelay = CARE_EVENT_BUFFER_MS;
     try {
       const savedEvents = await recordCareEvents(buffered.map((entry) => entry.event));
       const savedById = new Map(savedEvents.map((event) => [event.id, event]));
       if (buffered.some(({ event }) => !savedById.has(event.id))) throw new Error("Some care entries could not be confirmed.");
       const orderedEvents = buffered.map(({ event }) => savedById.get(event.id)!);
+      if (import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY) void Promise.resolve(sendCarePushNotifications(orderedEvents.map((event) => event.id))).catch(() => undefined);
       const savedLogs = buffered.map(({ log }, index) => ({ ...log, id: orderedEvents[index].id, timestamp: orderedEvents[index].occurred_at, actorUserId: orderedEvents[index].actor_user_id }));
       setCloudEvents((current) => [...orderedEvents, ...current].sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 500));
-      const userId = cloudSession?.user.id;
+      const userId = outboxUserId;
       if (userId) {
         const persistCache = () => appendWorkspaceEvents(userId, orderedEvents);
         const idleWindow = window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number };
@@ -1621,6 +1731,11 @@ export default function App() {
         else window.setTimeout(persistCache, 0);
       }
       const savedIds = new Set(savedLogs.map((entry) => entry.id));
+      buffered.forEach(({ id, action }) => {
+        pendingCareEventBuffer.current.remove(id);
+        pendingCareActions.current.delete(action.id);
+      });
+      if (userId) writeCareEventOutbox(userId, pendingCareEventBuffer.current.values());
       setCareLogs((current) => {
         const byId = new Map(current.map((entry) => [entry.id, entry]));
         savedLogs.forEach((entry) => byId.set(entry.id, entry));
@@ -1628,27 +1743,50 @@ export default function App() {
       });
       setPendingCareLogs((current) => current.filter((entry) => !savedIds.has(entry.id)));
     } catch (cause) {
-      const failedIds = new Set(buffered.map(({ event }) => event.id));
-      setPendingCareLogs((current) => current.filter((entry) => !failedIds.has(entry.id)));
-      for (const { action } of buffered) {
-        pendingCareActions.current.delete(action.id);
-        setTrackers((current) => {
-          const latest = { ...emptyTracker, ...(current[action.catId] ?? {}) };
-          return { ...current, [action.catId]: applyCareAction(latest, action.metric, -action.amountDelta) };
-        });
-      }
-      setUndoActions((current) => current.filter((action) => !failedIds.has(action.eventId)));
+      // Keep optimistic state and the local outbox intact on transient errors.
+      // Retrying the same event ids avoids losing taps when the app backgrounds.
       setCloudError(cause instanceof Error ? cause.message : "Could not save care entries.");
-      setCloudRefreshTick((tick) => tick + 1);
+      if (outboxUserId) writeCareEventOutbox(outboxUserId, pendingCareEventBuffer.current.values());
+      retryDelay = 5_000;
     } finally {
+      buffered.forEach((entry) => careEventSubmittingIds.current.delete(entry.id));
       careEventFlushInFlight.current = false;
-      if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
+      if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents(), retryDelay);
     }
   };
 
   const scheduleCareEventFlush = () => {
     pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
   };
+
+  useEffect(() => {
+    const userId = cloudSession?.user.id;
+    if (!userId) return;
+    const restored = readCareEventOutbox<BufferedCareEvent>(userId);
+    if (!restored.length) return;
+    restored.forEach((entry) => {
+      pendingCareEventBuffer.current.enqueue(entry, Date.parse(entry.action.timestamp) || Date.now());
+      pendingCareActions.current.set(entry.action.id, entry.action);
+    });
+    setPendingCareLogs((current) => mergePendingCareLogs(current, restored.map((entry) => entry.log)));
+    scheduleCareEventFlush();
+  }, [cloudSession?.user.id]);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    void navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => setPushSubscriptionActive(Boolean(subscription)))
+      .catch(() => setPushSubscriptionActive(false));
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedCat = params.get("cat");
+    if (!requestedCat || !cats.some((cat) => String(cat.id) === requestedCat)) return;
+    selectCat(requestedCat);
+    if (params.get("tab") === "care") setActiveTab("care");
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [cats]);
 
   useEffect(() => {
     const flushWhenResumed = () => {
@@ -1670,12 +1808,13 @@ export default function App() {
     const timestamp = new Date().toISOString();
     const eventId = crypto.randomUUID();
     if (cloudFamily && selectedCat && typeof selectedCat.id === "string") {
-      if (reversesEventId) {
+      if (reversesEventId && !careEventSubmittingIds.current.has(reversesEventId)) {
         const canceled = pendingCareEventBuffer.current.remove(reversesEventId);
         if (canceled) {
           pendingCareActions.current.delete(canceled.action.id);
           setPendingCareLogs((current) => current.filter((entry) => entry.id !== canceled.id));
           pendingCareEventBuffer.current.clearScheduledFlush();
+          if (cloudSession?.user.id) writeCareEventOutbox(cloudSession.user.id, pendingCareEventBuffer.current.values());
           if (pendingCareEventBuffer.current.size) pendingCareEventBuffer.current.scheduleFlush(() => void flushBufferedCareEvents());
           return eventId;
         }
@@ -1719,7 +1858,8 @@ export default function App() {
           reversesEventId,
         };
       setPendingCareLogs((current) => [pendingLog, ...current].slice(0, 500));
-      pendingCareEventBuffer.current.enqueue({ id: eventId, event: actionEvent, action: pendingAction, log: pendingLog });
+      pendingCareEventBuffer.current.enqueue({ id: eventId, userId: cloudSession?.user.id, event: actionEvent, action: pendingAction, log: pendingLog });
+      if (cloudSession?.user.id) writeCareEventOutbox(cloudSession.user.id, pendingCareEventBuffer.current.values());
       scheduleCareEventFlush();
       return eventId;
     }
@@ -1746,7 +1886,7 @@ export default function App() {
     const timestamp = Date.now();
     const action: UndoAction = { id: crypto.randomUUID(), eventId, catId, metric, amountDelta, actorUserId: cloudSession?.user.id, timestamp };
     setUndoActions((current) => [...current.filter((entry) => timestamp - entry.timestamp < 15000), action]);
-    setUndoRevealUntil(timestamp + CARE_EVENT_BUFFER_MS);
+    setUndoRevealUntil(timestamp + CARE_UNDO_REVEAL_MS);
     setUndoNow(timestamp);
   };
 
@@ -1837,8 +1977,8 @@ export default function App() {
     const savedActions = [...next, ...tombstones];
     if (cloudFamily) {
       if (cloudSession) clearWorkspaceCache(cloudSession.user.id);
-      await saveFamilyCareActions(cloudFamily.id, savedActions);
-      setCloudFamily({ ...cloudFamily, care_actions: savedActions });
+      if (typeof selectedCat.id === "string") await saveCatCareActions(selectedCat.id, savedActions);
+      setCats((current) => current.map((cat) => String(cat.id) === String(selectedCat.id) ? { ...cat, careActions: savedActions } : cat));
     }
     setCareActionDeletions(hiddenKeys);
     setCareActions(mergeCareActions(savedActions, hiddenKeys));
@@ -1928,15 +2068,6 @@ export default function App() {
     }
   };
 
-  const completed = useMemo(() => {
-    return careActions.filter((action) => {
-      const value = tracker[action.key] ?? (action.behavior === "toggle" ? false : 0);
-      const goal = action.targetCadence !== "none" ? Number(tracker[action.key + "Goal"] ?? action.targetAmount ?? 0) : 0;
-      return goal > 0 ? Number(value) >= goal : typeof value === "boolean" ? value : Number(value) > 0;
-    }).length;
-  }, [tracker, careActions]);
-  const careActionCount = careActions.length;
-
   const addCat = async (event: React.FormEvent) => {
     event.preventDefault();
     const name = newCatName.trim();
@@ -1965,10 +2096,11 @@ export default function App() {
           const path = await uploadCatPhoto(cloudFamily.id, created.id, file);
           photo = await getCatPhotoUrl(path);
         }
-        const cat: Cat = { id: created.id, name: created.name, color: created.color, initial: created.name[0].toUpperCase(), photo };
+        const cat: Cat = { id: created.id, name: created.name, color: created.color, initial: created.name[0].toUpperCase(), photo, careActions: created.care_actions };
         setCats((current) => [...current, cat]);
         setTrackers((current) => ({ ...current, [created.id]: trackerFromCloud(created.id, cloudEvents, cloudTargets, cloudFamily.timezone, careActions) }));
         setSelectedId(created.id);
+        setCareActions(mergeCareActions(created.care_actions));
         setNewCatName("");
         setNewCatPhoto(undefined);
         setNewCatPhotoPosition({ x: 50, y: 50 });
@@ -1988,7 +2120,7 @@ export default function App() {
       photo: croppedPhoto,
     };
     setCats((current) => [...current, cat]);
-    setSelectedId(cat.id);
+    selectCat(cat.id);
     setNewCatName("");
     setNewCatPhoto(undefined);
     setNewCatPhotoPosition({ x: 50, y: 50 });
@@ -2016,7 +2148,7 @@ export default function App() {
   const openCatProfile = (catId: number | string) => {
     const cat = cats.find((entry) => String(entry.id) === String(catId));
     if (!cat) return;
-    setSelectedId(cat.id);
+    selectCat(cat.id);
     setProfileNameDraft(cat.name);
     setProfilePhotoDraft(cat.photo);
     setProfilePhotoPosition({ x: 50, y: 50 });
@@ -2102,7 +2234,7 @@ export default function App() {
       const nextCats = cats.filter((entry) => entry.id !== cat.id);
       setCats(nextCats);
       setTrackers((current) => { const next = { ...current }; delete next[String(cat.id)]; return next; });
-      if (selectedId === cat.id && nextCats[0]) setSelectedId(nextCats[0].id);
+      if (selectedId === cat.id && nextCats[0]) selectCat(nextCats[0].id);
       if (String(profileEditCatId) === String(cat.id)) profileExit.dismiss();
       if (!nextCats.length) setActiveTab("cats");
       setCloudError("");
@@ -2119,6 +2251,30 @@ export default function App() {
     month: "long",
     day: "numeric",
   }).format(new Date());
+  const recentSourceLogs = useMemo(() => {
+    if (!cloudFamily) return optimisticCareLogs;
+    const cloudLogs = careLogsFromCloud(
+      cloudEvents,
+      cloudMembers,
+      cloudSession?.user.id ?? "",
+      cloudSession?.user.email?.split("@")[0] ?? memberName,
+      cloudFamily.timezone,
+      new Map(cats.map((cat) => [String(cat.id), cat.careActions ?? []])),
+    );
+    const byId = new Map(cloudLogs.map((entry) => [entry.id, entry]));
+    optimisticCareLogs.forEach((entry) => byId.set(entry.id, entry));
+    return [...byId.values()];
+  }, [cats, cloudEvents, cloudFamily, cloudMembers, cloudSession?.user.email, cloudSession?.user.id, memberName, optimisticCareLogs]);
+  const recentCareEntries = useMemo(() => {
+    const recentWindowMs = 3 * 60 * 60 * 1000;
+    const now = Date.now();
+    const effective = removeUndoneCareLogs(recentSourceLogs.filter((entry) => String(entry.catId) === String(selectedId)))
+      .filter((entry) => {
+        const age = now - new Date(entry.timestamp).getTime();
+        return age >= 0 && age <= recentWindowMs;
+      });
+    return batchCareLogs(effective);
+  }, [recentSourceLogs, recentWindowNow, selectedId]);
 
   const mobileMetrics: Array<{
     key: string;
@@ -2185,7 +2341,7 @@ export default function App() {
     window.setTimeout(() => { ignoreNextCatTap.current = false; }, 300);
     const currentIndex = Math.max(0, cats.findIndex((cat) => String(cat.id) === String(selectedId)));
     const nextIndex = (currentIndex + (deltaX < 0 ? 1 : -1) + cats.length) % cats.length;
-    setSelectedId(cats[nextIndex].id);
+        selectCat(cats[nextIndex].id);
     setShowBreakdown(false);
   };
   const activeValue = (tracker[activeMetric] ?? (activeAction.behavior === "toggle" ? false : 0)) as number | boolean;
@@ -2242,6 +2398,7 @@ export default function App() {
     return batchCareLogs(removeUndoneCareLogs(activityEntries));
   }, [showBreakdown, optimisticCareLogs, cloudFamily?.timezone, activeAction.targetCadence, selectedId, activeMetric]);
   const contributionTimeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const contributionDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: cloudFamily?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone });
   const contributionPeriod = activeAction.targetCadence === "weekly" ? "This week" : activeAction.targetCadence === "monthly" ? "This month" : "Today";
 
   const handleBigTap = () => {
@@ -2334,12 +2491,13 @@ export default function App() {
 
   return (
     <div className="app-root">
+      <HolidaySnow />
       {(pullGestureActive || pullRefreshing) && <div className={`pull-refresh-indicator${pullRefreshing ? " is-refreshing" : ""}`} role="status"><span />{pullRefreshing ? "Refreshing…" : "Release to refresh"}</div>}
       <div className="app-utility-bar">{notificationCenter}{themeToggle}</div>
       <div className={`app-shell ${activeTab !== "care" || cats.length === 0 ? "family-route-hidden" : ""}`}>
       <aside className="sidebar">
         <a className="brand" href="#" aria-label="Purrfect day home">
-          <span className="brand-mark"><Icon name="paw" size={21} /></span>
+          <span className="brand-mark"><img alt="" src="/cat-mark.png" /></span>
           <span>Purrfect<span>day</span></span>
         </a>
 
@@ -2355,7 +2513,7 @@ export default function App() {
             <button
               className={selectedId === cat.id ? "selected" : ""}
               key={cat.id}
-              onClick={() => { setSelectedId(cat.id); }}
+              onClick={() => { selectCat(cat.id); }}
             >
               <CatAvatar cat={cat} />
               <span>{cat.name}</span>
@@ -2378,7 +2536,7 @@ export default function App() {
       <main>
         <header className="mobile-header">
           <a className="brand" href="#">
-            <span className="brand-mark"><Icon name="paw" size={20} /></span>
+            <span className="brand-mark"><img alt="" src="/cat-mark.png" /></span>
             <span>Purrfect<span>day</span></span>
           </a>
         </header>
@@ -2396,7 +2554,7 @@ export default function App() {
                   aria-label={`Track care for ${cat.name}`}
                   className={cat.id === selectedId ? "active" : ""}
                   key={cat.id}
-                  onClick={() => { if (ignoreNextCatTap.current) { ignoreNextCatTap.current = false; return; } setSelectedId(cat.id); }}
+                  onClick={() => { if (ignoreNextCatTap.current) { ignoreNextCatTap.current = false; return; } selectCat(cat.id); }}
                 >
                   <CatAvatar cat={cat} />
                 </button>
@@ -2404,23 +2562,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mobile-progress-card">
-            <button aria-label="Open care menu" className="mobile-progress-heart" onClick={() => setShowTrackPicker(true)} type="button"><Icon name="heart" size={17} /></button>
-            <div>
-              <strong>{completed === careActionCount ? "All cared for!" : completed + " of " + careActionCount + " cares"}</strong>
-              <div className="mobile-progress-track">
-                <i style={{ width: `${Math.max(5, (completed / Math.max(1, careActionCount)) * 100)}%` }} />
-              </div>
-            </div>
-          </div>
+          <RecentCareDashboard actions={careActions} entries={recentCareEntries} onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
           {cloudError && <p className="cloud-feedback" role="status">{cloudError}</p>}
-
-          <div className="mobile-tracker-actions">
-            <button className="track-picker-trigger" onClick={() => setShowTrackPicker(true)} type="button">
-              <Icon name="more" size={16} />
-              Care Menu
-            </button>
-          </div>
 
           <div
             className={`big-tap-wrap ${activeItem.color} ${showBreakdown ? "is-flipped" : ""}`}
@@ -2537,7 +2680,7 @@ export default function App() {
                 {visibleActivityEntries.map((entry) => (
                   <li key={entry.id}>
                     <div><strong>{entry.who}</strong><small>{entry.what} · {entry.detail}</small></div>
-                    <time dateTime={entry.timestamp}>{contributionTimeFormat.format(new Date(entry.timestamp))}</time>
+                    <time dateTime={entry.timestamp}><span>{contributionDateFormat.format(new Date(entry.timestamp))}</span>{contributionTimeFormat.format(new Date(entry.timestamp))}</time>
                   </li>
                 ))}
               </ol>
@@ -2698,7 +2841,6 @@ export default function App() {
             </section>
           </div>, document.body)}
 
-          <CareLogPanel cat={selectedCat} logs={careLogExpanded ? optimisticCareLogs : careLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={toggleCareLog} />
         </section>
 
         <div className="desktop-dashboard">
@@ -2713,13 +2855,7 @@ export default function App() {
               {photoError && <small className="photo-error">{photoError}</small>}
             </div>
           </div>
-          <div className="daily-progress">
-            <div>
-              <span>Daily care</span>
-              <strong>{completed} of {careActionCount}</strong>
-            </div>
-            <div className="progress-track"><span style={{ width: `${(completed / Math.max(1, careActionCount)) * 100}%` }} /></div>
-          </div>
+          <RecentCareDashboard actions={careActions} entries={recentCareEntries} menuLabel="Open care menu from recent care" onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
         </section>
         {cloudError && <p className="cloud-feedback desktop-cloud-feedback" role="status">{cloudError}</p>}
         {undoAvailable && <button aria-label={`Undo recent care action, ${availableUndoActions.length} available`} className="desktop-undo-action" onClick={undoLastTap} type="button"><Icon name="undo" size={16} /> Undo{availableUndoActions.length > 1 ? ` (${availableUndoActions.length})` : ""}</button>}
@@ -2803,7 +2939,6 @@ export default function App() {
             <div className="yarn" aria-hidden="true"><span /><i /></div>
           </article>
         </section>
-        <CareLogPanel cat={selectedCat} logs={careLogExpanded ? optimisticCareLogs : careLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={toggleCareLog} />
         </div>
       </main>
       </div>
@@ -2949,11 +3084,14 @@ export default function App() {
           <span>Family</span>
         </button>
       </nav>
-      {activeTab === "cats" && <Suspense fallback={<PageChunkFallback label="cats" />}>
-        <AnalyticsPage cats={cats} logs={optimisticCareLogs} goals={analyticsGoals} targets={cloudTargets} members={cloudMembers} careActions={careActions} selectedCatId={selectedId} timezone={cloudFamily?.timezone} familyName={cloudFamily?.name} onAddCat={() => setShowAddCat(true)} onEditCat={openCatProfile} onManageFamily={() => navigateTo("family")} />
-      </Suspense>}
+      {activeTab === "cats" && <>
+        <Suspense fallback={<PageChunkFallback label="cats" />}>
+          <AnalyticsPage cats={cats} logs={optimisticCareLogs} goals={analyticsGoals} targets={cloudTargets} members={cloudMembers} careActions={careActions} selectedCatId={selectedId} timezone={cloudFamily?.timezone} familyName={cloudFamily?.name} onAddCat={() => setShowAddCat(true)} onEditCat={openCatProfile} onManageFamily={() => navigateTo("family")} onCatSelect={selectCat} />
+        </Suspense>
+        {selectedCat && <div className="cats-care-history"><CareLogPanel cat={selectedCat} logs={optimisticCareLogs} memberName={memberName} onMemberNameChange={setMemberName} timezone={cloudFamily?.timezone} cloudMode={Boolean(cloudFamily)} expanded={careLogExpanded} onToggle={toggleCareLog} /></div>}
+      </>}
       {activeTab === "family" && <Suspense fallback={<PageChunkFallback label="family" />}>
-        <FamilyPortal cats={cats} initialFamily={cloudFamily ?? undefined} initialMembers={cloudFamily ? cloudMembers : undefined} initialSession={cloudSession} workspaceReady={!cloudWorkspaceLoading} onRegisterExitGuard={(guard) => { familyExitGuard.current = guard; }} onClose={() => { navigateToRaw(cloudFamily ? "care" : "cats"); setCloudRefreshTick((tick) => tick + 1); }} onManageCats={() => navigateToRaw("cats")} onSelectCat={(id) => { setSelectedId(id); navigateToRaw("care"); }} />
+        <FamilyPortal cats={cats} initialFamily={cloudFamily ?? undefined} initialMembers={cloudFamily ? cloudMembers : undefined} initialSession={cloudSession} workspaceReady={!cloudWorkspaceLoading} onRegisterExitGuard={(guard) => { familyExitGuard.current = guard; }} onClose={() => { navigateToRaw(cloudFamily ? "care" : "cats"); setCloudRefreshTick((tick) => tick + 1); }} onManageCats={() => navigateToRaw("cats")} onSelectCat={(id) => { selectCat(id); navigateToRaw("care"); }} />
       </Suspense>}
       {pendingCatRemoval && <ConfirmDialog
         title={`Remove ${pendingCatRemoval.name}?`}

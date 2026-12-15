@@ -1,6 +1,6 @@
 const SHELL_CACHE = "purrfectday-shell-v1";
 const ASSET_CACHE = "purrfectday-assets-v1";
-const APP_SHELL = ["/", "/site.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"];
+const APP_SHELL = ["/", "/site.webmanifest", "/favicon.svg", "/cat-mark.png", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(APP_SHELL)));
@@ -44,5 +44,31 @@ self.addEventListener("fetch", (event) => {
     const response = await fetch(request);
     if (response.ok && response.type === "basic") await cache.put(request, response.clone());
     return response;
+  })());
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data?.json() ?? {}; } catch { payload = { body: event.data?.text() ?? "A new care update is available." }; }
+  event.waitUntil(self.registration.showNotification(payload.title ?? "PurrfectDay", {
+    body: payload.body ?? "A family member logged a care update.",
+    icon: "/icon-192.png",
+    badge: "/favicon.svg",
+    tag: payload.tag ?? "purrfectday-care-update",
+    data: { url: payload.url ?? "/" },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url ?? "/", self.location.origin).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const existing = windows.find((client) => "focus" in client);
+    if (existing) {
+      await existing.navigate(target);
+      return existing.focus();
+    }
+    return self.clients.openWindow(target);
   })());
 });

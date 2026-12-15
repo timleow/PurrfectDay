@@ -20,6 +20,7 @@ The app is a React web app. Supabase provides Google sign-in, the shared databas
 - [Tests and CI](#tests-and-ci)
 - [Backend plan](docs/backend-plan.md)
 - [Supabase setup and OAuth](docs/supabase-setup.md)
+- [Phone push notifications](docs/phone-notifications.md)
 
 ### For the project owner / deployer
 
@@ -61,7 +62,7 @@ supabase/
 
 The browser talks to Supabase using the public project URL and publishable key. Postgres row-level security (RLS) scopes shared data to family members. Care entries use the signed-in person as the actor. Do not bypass RLS or accept a person identity supplied by the client.
 
-Production builds register a service worker that caches the app shell and versioned same-origin assets for home-screen launches and offline startup. Supabase requests and private photos are not cached by the service worker. A recent, per-account workspace snapshot is also stored locally to render while Supabase refreshes; recording and syncing care still requires a connection.
+Production builds register a service worker that caches the app shell and versioned same-origin assets for home-screen launches and offline startup. Supabase requests and private photos are not cached by the service worker. A recent, per-account workspace snapshot is also stored locally to render while Supabase refreshes; an account-scoped care outbox retries writes after the app resumes. Phone push requires the VAPID and Supabase Edge Function setup in [the notification guide](docs/phone-notifications.md).
 
 The main entities are profiles, families, family members, cats, target rules, and timestamped care events. Day and week summaries are derived from events and the family's timezone; there are no persisted day/week tables. A person belongs to one family, all family members can edit, and adding someone by email adds them directly without a separate acceptance flow.
 
@@ -78,6 +79,8 @@ For the family owner's currently configured Supabase project:
 | [`20261017100000_google_profile_photos.sql`](supabase/migrations/20261017100000_google_profile_photos.sql) | Pending; apply to enable Google profile photos for other family members |
 | [`20261018100000_family_member_names.sql`](supabase/migrations/20261018100000_family_member_names.sql) | Pending; apply to enable shared member-name editing and Google-name defaults |
 | [`20261019100000_family_deletion.sql`](supabase/migrations/20261019100000_family_deletion.sql) | Pending; apply to enable family deletion |
+| [`20261024100000_custom_care_actions.sql`](supabase/migrations/20261024100000_custom_care_actions.sql) | Pending; apply to enable configurable care actions and event snapshots |
+| [`20261215151528_cat_specific_care_actions.sql`](supabase/migrations/20261215151528_cat_specific_care_actions.sql) | Applied via Supabase MCP; care menus are cat-specific and phone push subscriptions are enabled |
 
 This status is specific to the owner's project and may differ for another Supabase project. Never edit a migration that has already been applied; add a new timestamped migration instead.
 

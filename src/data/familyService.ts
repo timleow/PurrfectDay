@@ -4,7 +4,7 @@ export type CareAnimation = "playful" | "subtle" | "none" | "chomp" | "play" | "
 export type CareActionConfig = { key: string; name: string; shortName: string; icon: string; unit: string; behavior: "numeric" | "percentage" | "toggle"; targetCadence: "none" | "daily" | "weekly" | "monthly"; targetAmount: number | null; animation: CareAnimation; color: string; deleted?: boolean };
 export type Family = { id: string; name: string; timezone: string; care_actions?: CareActionConfig[] };
 export type FamilyMember = { id: string; family_id: string; user_id: string | null; email: string; display_name: string; added_at: string; avatar_url?: string | null };
-export type CloudCat = { id: string; family_id: string; name: string; color: string; photo_path: string | null; archived_at: string | null };
+export type CloudCat = { id: string; family_id: string; name: string; color: string; photo_path: string | null; archived_at: string | null; care_actions?: CareActionConfig[] };
 export type TargetRule = { id: string; family_id: string; cat_id: string; metric: string; cadence: "daily" | "weekly" | "monthly"; target_amount: number; unit: string; effective_from: string; effective_until: string | null };
 export type CareEvent = { id: string; family_id: string; cat_id: string; actor_user_id: string; metric: string; amount_delta: number; unit: string; detail: string; occurred_at: string; reverses_event_id?: string | null; action_name_snapshot?: string | null; action_icon_snapshot?: string | null; action_unit_snapshot?: string | null };
 
@@ -35,8 +35,11 @@ export async function updateFamily(familyId: string, changes: Pick<Family, "name
   if (error) throw error;
 }
 
-export async function saveFamilyCareActions(familyId: string, actions: CareActionConfig[]) {
-  const { error } = await getClient().from("families").update({ care_actions: actions }).eq("id", familyId);
+export async function saveCatCareActions(catId: string, actions: CareActionConfig[]) {
+  const { error } = await getClient().from("cats").update({ care_actions: actions }).eq("id", catId);
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    throw new Error("Apply the cat-specific care actions migration before saving this cat’s care menu.");
+  }
   if (error) throw error;
 }
 
@@ -121,10 +124,21 @@ export async function updateFamilyMemberName(memberId: string, displayName: stri
 export async function listCats(familyId: string): Promise<CloudCat[]> {
   const { data, error } = await getClient()
     .from("cats")
-    .select("id,family_id,name,color,photo_path,archived_at")
+    .select("id,family_id,name,color,photo_path,archived_at,care_actions")
     .eq("family_id", familyId)
     .is("archived_at", null)
     .order("created_at");
+  // Keep production usable until the cat-scoped care-action migration is run.
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    const legacy = await getClient()
+      .from("cats")
+      .select("id,family_id,name,color,photo_path,archived_at")
+      .eq("family_id", familyId)
+      .is("archived_at", null)
+      .order("created_at");
+    if (legacy.error) throw legacy.error;
+    return (legacy.data ?? []) as CloudCat[];
+  }
   if (error) throw error;
   return (data ?? []) as CloudCat[];
 }
@@ -217,10 +231,47 @@ export async function recordCareEvent(event: Omit<CareEvent, "actor_user_id">) {
 
 export async function recordCareEvents(events: Array<Omit<CareEvent, "actor_user_id">>) {
   if (!events.length) return [];
-  const { data, error } = await getClient()
-    .from("care_events")
-    .insert(events)
-    .select("id,family_id,cat_id,actor_user_id,metric,amount_delta,unit,detail,occurred_at,reverses_event_id,action_name_snapshot,action_icon_snapshot,action_unit_snapshot");
+  const client = getClient();
+  const columns = "id,family_id,cat_id,actor_user_id,metric,amount_delta,unit,detail,occurred_at,reverses_event_id,action_name_snapshot,action_icon_snapshot,action_unit_snapshot";
+  const { data, error } = await client.from("care_events").insert(events).select(columns);
+  if (!error) return (data ?? []) as CareEvent[];
+
+  // A mobile app can be killed after the database commits but before the
+  // response reaches the browser. Stable client IDs let the outbox retry safely.
+  const { data: existing, error: lookupError } = await client.from("care_events").select(columns).in("id", events.map((event) => event.id));
+  if (lookupError || !existing?.length) throw error;
+  const existingById = new Map((existing as CareEvent[]).map((event) => [event.id, event]));
+  const missing = events.filter((event) => !existingById.has(event.id));
+  if (missing.length) {
+    const { data: inserted, error: retryError } = await client.from("care_events").insert(missing).select(columns);
+    if (retryError) throw retryError;
+    (inserted ?? []).forEach((event) => existingById.set(event.id, event as CareEvent));
+  }
+  const confirmed = events.flatMap((event) => {
+    const saved = existingById.get(event.id);
+    return saved ? [saved] : [];
+  });
+  if (confirmed.length !== events.length) throw error;
+  return confirmed;
+}
+
+export async function savePushSubscription(subscription: PushSubscription) {
+  const client = getClient();
+  const { data, error: authError } = await client.auth.getUser();
+  if (authError) throw authError;
+  if (!data.user) throw new Error("Sign in again to enable phone notifications.");
+  const serialized = subscription.toJSON();
+  if (!serialized.endpoint) throw new Error("This device did not provide a push endpoint.");
+  const { error } = await client.from("push_subscriptions").upsert({
+    user_id: data.user.id,
+    endpoint: serialized.endpoint,
+    subscription: serialized,
+  }, { onConflict: "endpoint" });
   if (error) throw error;
-  return (data ?? []) as CareEvent[];
+}
+
+export async function sendCarePushNotifications(eventIds: string[]) {
+  if (!eventIds.length) return;
+  const { error } = await getClient().functions.invoke("send-care-push", { body: { eventIds } });
+  if (error) throw error;
 }

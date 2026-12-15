@@ -44,7 +44,7 @@ function ContributorAvatar({ name, photoUrl }: { name: string; photoUrl?: string
   </span>;
 }
 
-export default function AnalyticsPage({ cats, logs, goals, targets = [], members = [], careActions = [], timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", selectedCatId, initialRange, familyName, onAddCat = () => {}, onEditCat = () => {}, onManageFamily = () => {} }: {
+export default function AnalyticsPage({ cats, logs, goals, targets = [], members = [], careActions = [], timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", selectedCatId, initialRange, familyName, onAddCat = () => {}, onEditCat = () => {}, onManageFamily = () => {}, onCatSelect }: {
   cats: OverviewCat[];
   logs: CareLog[];
   goals: Record<string, GoalValues>;
@@ -58,6 +58,7 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
   onAddCat?: () => void;
   onEditCat?: (id: number | string) => void;
   onManageFamily?: () => void;
+  onCatSelect?: (id: number | string) => void;
 }) {
   const [isTransitionPending, startTransition] = useTransition();
   const [showCalculationLoader, setShowCalculationLoader] = useState(false);
@@ -68,6 +69,13 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
   const datePickerCloseTimer = useRef<number | undefined>(undefined);
   const [pickerMonth, setPickerMonth] = useState(() => dateKeyInZone(new Date(), timezone).slice(0, 7));
   const [catFilter, setCatFilter] = useState(selectedCatId === "" ? "all" : String(selectedCatId));
+  const chooseCat = (filter: string) => {
+    startTransition(() => setCatFilter(filter));
+    if (filter !== "all") {
+      const cat = cats.find((entry) => String(entry.id) === filter);
+      if (cat) onCatSelect?.(cat.id);
+    }
+  };
   const [selectedContributorKey, setSelectedContributorKey] = useState<string | null>(null);
   const availableCareActions = useMemo(() => careActions.filter((action) => !action.deleted), [careActions]);
   const [selectedCareMetric, setSelectedCareMetric] = useState<string | null>(null);
@@ -91,7 +99,7 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
     const currentIndex = cats.findIndex((cat) => String(cat.id) === catFilter);
     const startIndex = currentIndex >= 0 ? currentIndex : Math.max(0, cats.findIndex((cat) => String(cat.id) === String(selectedCatId)));
     const nextIndex = (startIndex + (dx < 0 ? 1 : -1) + cats.length) % cats.length;
-    startTransition(() => setCatFilter(String(cats[nextIndex].id)));
+    chooseCat(String(cats[nextIndex].id));
   };
   const todayKey = dateKeyInZone(new Date(), timezone);
   const todayParts = todayKey.split("-").map(Number);
@@ -143,9 +151,16 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
   useEffect(() => setShowCareMetricPicker(false), [catFilter]);
   useEffect(() => {
     if (catFilter !== "all" && !cats.some((cat) => String(cat.id) === catFilter)) {
-      setCatFilter(cats[0] ? String(cats[0].id) : "all");
+      const nextCat = cats[0];
+      setCatFilter(nextCat ? String(nextCat.id) : "all");
+      if (nextCat) onCatSelect?.(nextCat.id);
     }
   }, [cats, catFilter]);
+  useEffect(() => {
+    if (selectedCatId !== "" && String(selectedCatId) !== catFilter && cats.some((cat) => String(cat.id) === String(selectedCatId))) {
+      setCatFilter(String(selectedCatId));
+    }
+  }, [selectedCatId]);
   useEffect(() => {
     if (!isTransitionPending) {
       setShowCalculationLoader(false);
@@ -376,14 +391,14 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
     {showCalculationLoader && <div aria-live="polite" className="analytics-calculation-loader" role="status"><span><CareIcon name="paw" size={16} /></span>Gathering care notes…</div>}
 
     <div aria-label="Choose a cat. Swipe to switch cats." className="analytics-cat-picker" onPointerDown={handleCatPointerDown} onPointerUp={handleCatPointerUp} onPointerCancel={() => { catSwipeStart.current = null; }}>
-      <button aria-pressed={catFilter === "all"} className={`analytics-all-cats ${catFilter === "all" ? "active" : ""}`} onClick={() => startTransition(() => setCatFilter("all"))} type="button">All cats</button>
+      <button aria-pressed={catFilter === "all"} className={`analytics-all-cats ${catFilter === "all" ? "active" : ""}`} onClick={() => chooseCat("all")} type="button">All cats</button>
       <div className="analytics-cat-options">
         {cats.map((cat) => {
           const active = String(cat.id) === catFilter;
           return <div aria-label={`${cat.name}${active ? ", selected" : ""}`} className={`analytics-cat-option ${active ? "active" : ""}`} key={cat.id}>
             <button aria-label={`Show analytics for ${cat.name}`} aria-pressed={active} className="analytics-cat-select" onClick={() => {
               if (ignoreNextCatClick.current) { ignoreNextCatClick.current = false; return; }
-              startTransition(() => setCatFilter(String(cat.id)));
+              chooseCat(String(cat.id));
             }} type="button">
               <span className="analytics-cat-avatar" style={{ "--cat-color": cat.color } as React.CSSProperties}>
                 {cat.photo ? <img alt="" src={cat.photo} /> : <><i className="analytics-cat-ear analytics-cat-ear-left" /><i className="analytics-cat-ear analytics-cat-ear-right" /><b>{cat.initial}</b></>}
