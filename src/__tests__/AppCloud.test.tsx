@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKSPACE_CACHE_TTL, writeWorkspaceCache } from "../data/workspaceCache";
 import { CARE_EVENT_BUFFER_MS } from "../data/careEventBuffer";
+import { supabase } from "../data/supabase";
 import App from "../App";
 
 const cloudMocks = vi.hoisted(() => ({
@@ -68,6 +69,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); window.history.replaceState(nul
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  if (supabase) vi.mocked(supabase.channel).mockClear();
   document.documentElement.dataset.theme = "";
   cloudMocks.channelCallback = null;
   cloudMocks.getCatPhotoUrl.mockReset();
@@ -245,13 +247,12 @@ describe("rapid shared-care updates", () => {
     cloudMocks.getCatPhotoUrl.mockResolvedValue("https://storage.example/mochi.jpg");
     const { container } = render(<App />);
     expect(await screen.findByRole("heading", { name: "Your cats start with family" })).not.toBeNull();
+    await waitFor(() => expect(supabase?.channel).toHaveBeenCalledWith("pending-family-person-1"));
 
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"));
-      await new Promise((resolve) => window.setTimeout(resolve, 300));
-    });
+    act(() => window.dispatchEvent(new Event("focus")));
 
-    expect((await screen.findAllByText("Mochi")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(cloudMocks.getMyFamily).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect((await screen.findAllByText("Mochi", {}, { timeout: 5000 })).length).toBeGreaterThan(0);
     expect(cloudMocks.getMyFamily).toHaveBeenCalledTimes(2);
     expect(cloudMocks.listCats).toHaveBeenCalledWith("family-1");
     expect(cloudMocks.getCatPhotoUrl).toHaveBeenCalledWith("family-1/cat-1/mochi.jpg");
