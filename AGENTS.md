@@ -78,12 +78,12 @@ Migration status reported by the project owner:
 
 | Migration | Status |
 | --- | --- |
-| `20261016000000_family_care_backend.sql` | Applied to the Supabase project |
-| `20261017000000_family_management.sql` | Applied to the Supabase project |
-| `20261017100000_google_profile_photos.sql` | Added locally; apply to Supabase before relying on Google profile photos for other family members |
-| `20261018100000_family_member_names.sql` | Added locally; apply to Supabase to enable shared member-name editing and Google-name defaults |
-| `20261019100000_family_deletion.sql` | Added locally; apply to Supabase to enable family deletion |
-| `20261024100000_custom_care_actions.sql` | Applied to the Supabase project; verified family care actions and event snapshot columns |
+| `20261016000000_family_care_backend.sql` | Applied to Supabase; migration history reconciled on 2026-12-16 |
+| `20261017000000_family_management.sql` | Applied to Supabase; migration history reconciled on 2026-12-16 |
+| `20261017100000_google_profile_photos.sql` | Applied to Supabase; migration history reconciled on 2026-12-16 |
+| `20261018100000_family_member_names.sql` | Applied to Supabase; migration history reconciled on 2026-12-16 |
+| `20261019100000_family_deletion.sql` | Applied to Supabase; migration history reconciled on 2026-12-16 |
+| `20261024040938_custom_care_actions.sql` | Applied to the Supabase project; verified family care actions and event snapshot columns |
 | `20261215151528_cat_specific_care_actions.sql` | Applied via Supabase MCP; cat-specific care actions and RLS-protected push subscriptions are enabled |
 
 The `send-care-push` Edge Function is deployed with JWT verification enabled. Configure VAPID secrets and `VITE_WEB_PUSH_PUBLIC_KEY` before expecting phone push delivery.
