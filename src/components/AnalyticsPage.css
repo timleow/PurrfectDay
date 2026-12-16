@@ -26,9 +26,10 @@
 .analytics-cat-option.active .analytics-cat-avatar { box-shadow: 0 0 0 3px var(--page-background), 0 0 0 5px #85a78b; }
 .analytics-cat-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border: 3px solid #fffdf9; border-radius: 50%; object-fit: cover; box-shadow: 0 2px 5px #3c322a21; }
 .analytics-cat-avatar b { position: relative; z-index: 2; font: 600 17px "Fredoka", sans-serif; }
-.analytics-cat-ear { position: absolute; top: 2px; z-index: 1; width: 18px; height: 18px; transform: rotate(45deg); border: 3px solid #fffdf9; border-radius: 4px; background: var(--cat-color); }
-.analytics-cat-ear-left { left: 5px; }
-.analytics-cat-ear-right { right: 5px; }
+.analytics-cat-ear { position: absolute; top: -4px; z-index: 1; width: 17px; height: 21px; border-radius: 9px 9px 3px 3px; background: var(--cat-color); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.analytics-cat-ear::after { position: absolute; inset: 6px 5px 3px; background: color-mix(in srgb, var(--cat-color) 45%, #d98e91); clip-path: polygon(50% 0, 100% 100%, 0 100%); content: ""; }
+.analytics-cat-ear-left { left: 7px; transform: rotate(-10deg); }
+.analytics-cat-ear-right { right: 7px; transform: rotate(10deg); }
 .analytics-cat-name { max-width: 100%; overflow: hidden; font-size: 10px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
 .analytics-cat-option.active .analytics-cat-name { color: #45534a; font: 600 14px "Fredoka", sans-serif; }
 .analytics-cat-manage-badge { position: absolute; z-index: 4; top: 0; left: calc(50% + 15px); display: grid; width: 26px; height: 26px; place-items: center; padding: 0; border: 2px solid var(--page-background); border-radius: 50%; color: #fff; background: #63856c; box-shadow: 0 2px 6px #29342f35; cursor: pointer; transition: transform 120ms ease, background-color 120ms ease; }
