@@ -589,7 +589,7 @@ main {
 
 .recent-care-list {
   display: grid;
-  max-height: 106px;
+  max-height: min(42vh, 320px);
   gap: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -1787,7 +1787,7 @@ h1 {
     border-radius: 16px;
   }
 
-  .mobile-tracker .recent-care-list { max-height: 98px; }
+  .mobile-tracker .recent-care-list { max-height: min(38vh, 290px); }
 
   .brand-mark {
     width: 35px;

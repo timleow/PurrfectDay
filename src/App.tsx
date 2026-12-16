@@ -471,9 +471,9 @@ function RecentCareDashboard({ entries, actions, timezone, onOpenMenu, onSelectC
   menuLabel?: string;
 }) {
   return (
-    <section aria-label="Recent care" className="recent-care-dashboard">
+    <section aria-label="Today's care" className="recent-care-dashboard">
       <header className="recent-care-heading">
-        <strong>Recent</strong>
+        <strong>Today</strong>
         <button aria-label={menuLabel} className="track-picker-trigger recent-care-menu-button" onClick={onOpenMenu} type="button"><Icon name="more" size={16} />Care Menu</button>
       </header>
       {entries.length ? <div className="recent-care-list">{[...entries].sort((left, right) =>
@@ -486,7 +486,7 @@ function RecentCareDashboard({ entries, actions, timezone, onOpenMenu, onSelectC
           <span className="recent-care-icon"><Icon name={icon} size={17} /></span>
           <div><strong>{entry.what}</strong><span>{entry.detail || "Care recorded"}</span><small>{entry.who} · <time dateTime={entry.timestamp}>{timestamp}</time></small></div>
         </button>;
-      })}</div> : <p className="recent-care-empty">No care in the last 3 hours.</p>}
+      })}</div> : <p className="recent-care-empty">No care actions recorded today.</p>}
     </section>
   );
 }
@@ -2290,16 +2290,17 @@ export default function App() {
     optimisticCareLogs.forEach((entry) => byId.set(entry.id, entry));
     return [...byId.values()];
   }, [cats, cloudEvents, cloudFamily, cloudMembers, cloudSession?.user.email, cloudSession?.user.id, memberName, optimisticCareLogs]);
-  const recentCareEntries = useMemo(() => {
-    const recentWindowMs = 3 * 60 * 60 * 1000;
-    const now = Date.now();
+  const todayCareEntries = useMemo(() => {
+    const todayWindow = getFamilyCareWindow(notificationTimezone, new Date(recentWindowNow));
+    const todayFrom = new Date(todayWindow.todayFrom).getTime();
+    const tomorrowFrom = new Date(todayWindow.tomorrowFrom).getTime();
     const effective = removeUndoneCareLogs(recentSourceLogs.filter((entry) => String(entry.catId) === String(selectedId)))
       .filter((entry) => {
-        const age = now - new Date(entry.timestamp).getTime();
-        return age >= 0 && age <= recentWindowMs;
+        const occurredAt = new Date(entry.timestamp).getTime();
+        return occurredAt >= todayFrom && occurredAt < tomorrowFrom;
       });
     return batchCareLogs(effective);
-  }, [recentSourceLogs, recentWindowNow, selectedId]);
+  }, [notificationTimezone, recentSourceLogs, recentWindowNow, selectedId]);
 
   const mobileMetrics: Array<{
     key: string;
@@ -2587,7 +2588,7 @@ export default function App() {
             </div>
           </div>
 
-          <RecentCareDashboard actions={careActions} entries={recentCareEntries} onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
+          <RecentCareDashboard actions={careActions} entries={todayCareEntries} onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
           {cloudError && <p className="cloud-feedback" role="status">{cloudError}</p>}
 
           <div
@@ -2880,7 +2881,7 @@ export default function App() {
               {photoError && <small className="photo-error">{photoError}</small>}
             </div>
           </div>
-          <RecentCareDashboard actions={careActions} entries={recentCareEntries} menuLabel="Open care menu from recent care" onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
+          <RecentCareDashboard actions={careActions} entries={todayCareEntries} menuLabel="Open care menu from today's care" onOpenMenu={() => setShowTrackPicker(true)} onSelectCare={(key) => { setActiveMetric(key as TrackableKey); setTapBurst(0); setShowBreakdown(false); }} timezone={notificationTimezone} />
         </section>
         {cloudError && <p className="cloud-feedback desktop-cloud-feedback" role="status">{cloudError}</p>}
         {undoAvailable && <button aria-label={`Undo recent care action, ${availableUndoActions.length} available`} className="desktop-undo-action" onClick={undoLastTap} type="button"><Icon name="undo" size={16} /> Undo{availableUndoActions.length > 1 ? ` (${availableUndoActions.length})` : ""}</button>}
