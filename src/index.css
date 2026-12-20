@@ -582,6 +582,8 @@ main {
   display: grid;
   height: 106px;
   box-sizing: border-box;
+  grid-auto-rows: 48px;
+  align-content: start;
   gap: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -596,11 +598,11 @@ main {
 .recent-care-entry {
   width: 100%;
   display: grid;
-  min-height: 44px;
+  height: 48px;
   grid-template-columns: 30px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
-  padding: 6px 1px;
+  padding: 3px 1px;
   border: 0;
   border-bottom: 1px solid #f0ebe3;
   color: var(--item-color);
