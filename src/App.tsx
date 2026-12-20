@@ -502,6 +502,7 @@ const CatAvatar = memo(function CatAvatar({
   const [failedUrl, setFailedUrl] = useState("");
   const loaded = Boolean(cat.photo && loadedUrl === cat.photo);
   const failed = Boolean(cat.photo && failedUrl === cat.photo);
+  const avatarInitial = cat.name !== "Your cat" ? cat.name.trim()[0]?.toUpperCase() : "";
 
   return (
     <div
@@ -512,9 +513,7 @@ const CatAvatar = memo(function CatAvatar({
           <span className="cat-ear cat-ear-left" />
           <span className="cat-ear cat-ear-right" />
           <span className="cat-face">
-            <i />
-            <b>{cat.initial}</b>
-            <i />
+            {avatarInitial ? <b>{avatarInitial}</b> : <Icon name="cat" size={size === "large" ? 44 : 22} />}
           </span>
       </span>
       {cat.photo && !failed && <img

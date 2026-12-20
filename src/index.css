@@ -296,10 +296,10 @@ a:focus-visible {
   position: absolute;
   inset: 5px 1px 0;
   z-index: 2;
-  display: flex;
+  display: grid;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  place-items: center;
   border: 3px solid #fff;
   border-radius: 50%;
   color: #4b443f;
@@ -307,15 +307,9 @@ a:focus-visible {
   box-shadow: 0 2px 5px rgba(60, 50, 42, 0.13);
 }
 
-.cat-face i {
-  width: 3px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
 .cat-face b {
-  display: none;
+  display: block;
+  font: 600 14px/1 "Fredoka", sans-serif;
 }
 
 .cat-ear {
@@ -341,15 +335,11 @@ a:focus-visible {
 
 .cat-avatar-large .cat-face {
   inset: 9px 1px 0;
-  gap: 7px;
   border-width: 4px;
   box-shadow: 0 7px 18px rgba(70, 50, 40, 0.13);
 }
 
-.cat-avatar-large .cat-face i {
-  width: 4px;
-  height: 6px;
-}
+.cat-avatar-large .cat-face b { font-size: 34px; }
 
 .cat-avatar-large .cat-ear {
   width: 25px;
@@ -560,6 +550,7 @@ main {
   border-radius: 20px;
   background: #fffdf9;
   box-shadow: 0 8px 22px rgba(84, 68, 54, .05);
+  overflow-anchor: none;
 }
 
 .recent-care-heading {
@@ -589,12 +580,14 @@ main {
 
 .recent-care-list {
   display: grid;
-  max-height: 106px;
+  height: 106px;
+  box-sizing: border-box;
   gap: 0;
   overflow-x: hidden;
   overflow-y: auto;
   padding-right: 3px;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   scrollbar-color: #d9d2c9 transparent;
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
@@ -626,7 +619,7 @@ main {
 .recent-care-entry > div strong { overflow: hidden; color: #4b554e; font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .recent-care-entry > div > span { overflow: hidden; color: #77766e; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .recent-care-entry > div small { color: #929188; font-size: 9px; }
-.recent-care-empty { margin: 0; padding: 9px 2px; color: #89877f; font-size: 11px; }
+.recent-care-empty { display: grid; height: 106px; box-sizing: border-box; place-items: center; margin: 0; padding: 9px 2px; color: #89877f; font-size: 11px; text-align: center; }
 
 .cats-care-history {
   max-width: 1168px;
@@ -1787,7 +1780,8 @@ h1 {
     border-radius: 16px;
   }
 
-  .mobile-tracker .recent-care-list { max-height: 98px; }
+  .mobile-tracker .recent-care-list { height: 98px; }
+  .mobile-tracker .recent-care-empty { height: 98px; }
 
   .brand-mark {
     width: 35px;
