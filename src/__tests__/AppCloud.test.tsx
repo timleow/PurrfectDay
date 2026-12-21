@@ -302,6 +302,27 @@ describe("rapid shared-care updates", () => {
     expect(screen.getByRole("button", { name: /Who fed\?/ }).querySelector("span")?.textContent).toBe("2");
   });
 
+  it("keeps a batched Today row anchored to its first event time as more taps arrive", async () => {
+    const now = Date.now();
+    cloudMocks.persistedEvents = [
+      { id: "early-treats", family_id: "family-1", cat_id: "cat-1", actor_user_id: "person-1", metric: "treats", amount_delta: 1, unit: "treats", detail: "Added 1 treat", occurred_at: new Date(now - 120_000).toISOString(), action_name_snapshot: "Dental treats", action_icon_snapshot: "treat", action_unit_snapshot: "treats" },
+      { id: "later-kibble", family_id: "family-1", cat_id: "cat-1", actor_user_id: "person-1", metric: "kibble", amount_delta: 1, unit: "spoons", detail: "Added 1 spoon", occurred_at: new Date(now - 60_000).toISOString(), action_name_snapshot: "Kibble", action_icon_snapshot: "bowl", action_unit_snapshot: "spoons" },
+    ];
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: "Mochi" });
+    const user = userEvent.setup();
+    const careTab = await screen.findByRole("button", { name: /^Care$/ });
+    await waitFor(() => expect(careTab.hasAttribute("disabled")).toBe(false));
+    await user.click(careTab);
+    await user.click(await screen.findByRole("button", { name: "Tap to add one" }));
+
+    await waitFor(() => expect(container.querySelectorAll(".mobile-tracker .recent-care-entry")).toHaveLength(2));
+    const rows = [...container.querySelectorAll(".mobile-tracker .recent-care-entry")];
+    expect(rows[0].textContent).toContain("Kibble");
+    expect(rows[1].textContent).toContain("Dental treats");
+    expect(rows[1].textContent).toContain("Added 2 treats");
+  });
+
   it("persists an undo as a reversal of the exact care event it undoes", async () => {
     render(<App />);
     const tap = await screen.findByRole("button", { name: "Tap to add one" });

@@ -7,6 +7,11 @@ import type { CareLog } from "../data/careLogBatching";
 afterEach(() => cleanup());
 
 describe("Analytics page", () => {
+  it("derives the cat portrait fallback from its name instead of stale cached initials", () => {
+    const { container } = render(<AnalyticsPage cats={[{ id: "cat-1", name: "Mochi", color: "#abc", initial: "?" }]} logs={[]} goals={{}} selectedCatId="cat-1" timezone="UTC" />);
+    expect(container.querySelector(".analytics-cat-avatar b")?.textContent).toBe("M");
+  });
+
   it("summarizes care and shows the leading family member for each care type", () => {
     const now = new Date().toISOString();
     const logs: CareLog[] = [

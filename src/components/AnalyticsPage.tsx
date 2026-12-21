@@ -395,13 +395,14 @@ export default function AnalyticsPage({ cats, logs, goals, targets = [], members
       <div className="analytics-cat-options">
         {cats.map((cat) => {
           const active = String(cat.id) === catFilter;
+          const avatarInitial = cat.name.trim()[0]?.toUpperCase();
           return <div aria-label={`${cat.name}${active ? ", selected" : ""}`} className={`analytics-cat-option ${active ? "active" : ""}`} key={cat.id}>
             <button aria-label={`Show analytics for ${cat.name}`} aria-pressed={active} className="analytics-cat-select" onClick={() => {
               if (ignoreNextCatClick.current) { ignoreNextCatClick.current = false; return; }
               chooseCat(String(cat.id));
             }} type="button">
               <span className="analytics-cat-avatar" style={{ "--cat-color": cat.color } as React.CSSProperties}>
-                {cat.photo ? <img alt="" src={cat.photo} /> : <><i className="analytics-cat-ear analytics-cat-ear-left" /><i className="analytics-cat-ear analytics-cat-ear-right" /><b>{cat.initial}</b></>}
+                {cat.photo ? <img alt="" src={cat.photo} /> : <><i className="analytics-cat-ear analytics-cat-ear-left" /><i className="analytics-cat-ear analytics-cat-ear-right" /><b>{avatarInitial || <CareIcon name="cat" size={24} />}</b></>}
               </span>
               <span className="analytics-cat-name">{cat.name}</span>
             </button>

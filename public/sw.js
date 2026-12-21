@@ -1,6 +1,6 @@
-const SHELL_CACHE = "purrfectday-shell-v2";
-const ASSET_CACHE = "purrfectday-assets-v2";
-const APP_SHELL = ["/", "/site.webmanifest?v=2", "/favicon.svg?v=2", "/cat-mark.png", "/apple-touch-icon.png?v=2", "/icon-192.png?v=2", "/icon-512.png?v=2"];
+const SHELL_CACHE = "purrfectday-shell-v3";
+const ASSET_CACHE = "purrfectday-assets-v3";
+const APP_SHELL = ["/", "/site.webmanifest?v=3", "/favicon.svg?v=3", "/cat-mark.png", "/apple-touch-icon.png?v=3", "/icon-192.png?v=3", "/icon-512.png?v=3"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(APP_SHELL)));
@@ -52,8 +52,8 @@ self.addEventListener("push", (event) => {
   try { payload = event.data?.json() ?? {}; } catch { payload = { body: event.data?.text() ?? "A new care update is available." }; }
   event.waitUntil(self.registration.showNotification(payload.title ?? "PurrfectDay", {
     body: payload.body ?? "A family member logged a care update.",
-    icon: "/icon-192.png?v=2",
-    badge: "/favicon.svg?v=2",
+    icon: "/icon-192.png?v=3",
+    badge: "/favicon.svg?v=3",
     tag: payload.tag ?? "purrfectday-care-update",
     data: { url: payload.url ?? "/" },
   }));

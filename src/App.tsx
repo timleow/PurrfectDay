@@ -477,7 +477,7 @@ function RecentCareDashboard({ entries, actions, timezone, onOpenMenu, onSelectC
         <button aria-label={menuLabel} className="track-picker-trigger recent-care-menu-button" onClick={onOpenMenu} type="button"><Icon name="more" size={16} />Care Menu</button>
       </header>
       {entries.length ? <div className="recent-care-list">{[...entries].sort((left, right) =>
-        new Date(right.latestTimestamp ?? right.timestamp).getTime() - new Date(left.latestTimestamp ?? left.timestamp).getTime(),
+        new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime(),
       ).map((entry) => {
         const action = careActionFor(actions, getLogMetric(entry));
         const icon = (entry.icon ?? action?.icon ?? "paw") as IconName;
